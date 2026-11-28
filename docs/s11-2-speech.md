@@ -279,6 +279,9 @@ fail, and the code was put back. The list is the second pass, after review round
 | the queue of replies to speak has no bound | `speech_tests::a_voice_that_is_behind_drops_replies_instead_of_queueing_them_without_end` |
 | the microphone hints are cut off on a narrow terminal | `tui::view::tests::the_microphone_hints_wrap_on_a_narrow_terminal_and_the_old_ones_are_as_before` |
 | a speech note is shown under a confirmation | `tui::state::tests::a_speech_note_at_a_question_is_held_and_neither_scrolls_nor_restarts_it_nor_cancels_a_warning` |
+| a failure of the voice does not reach the interface as a note | `tui::tests::a_failure_of_the_voice_reaches_the_interface_as_a_note` |
+| an effect of the interface is not sent to its thread (the microphone key does nothing) | `tui::tests::what_the_interface_decides_is_sent_to_the_thread_it_is_for` |
+| a long transcript is not shown whole before Enter | `tui::state::tests::a_long_transcript_is_shown_whole_in_the_history_for_the_person_to_read_before_sending` |
 | the held note is never shown, or shown out of order | same, and `tui::state::tests::held_speech_notes_are_shown_in_the_order_they_arrived` |
 | the worker starts no thread that speaks, or does not share the log with the microphone's thread | `tui::tests::the_worker_of_a_session_with_speech_speaks_the_reply_listens_and_logs_what_it_heard` (runs `worker` with a model on a port of the test, a log file and fakes for the audio) |
 | the recogniser language is lost between the setup and the microphone's thread | same, and `tests::the_recogniser_language_is_the_replies_and_reaches_the_setup` |
@@ -405,8 +408,8 @@ the speaker):
   35 seconds (5 for the voice list, 30 for the synthesis), and playing holds it
   until the reply has ended (up to 180 seconds). Both are tested for the time they
   take, not for the holding.
-- While a transcription runs (at most 30 s, the screen says so) no key but Ctrl-C
-  does anything: the microphone's thread is busy with it. A hung `whisper-server`
+- While a transcription runs (at most 30 s, the screen says so) no key but Ctrl-C and
+  the scrolling keys does anything: the microphone's thread is busy with it. A hung `whisper-server`
   costs that wait, not an error of the shell.
 - Ctrl-T is a toggle, not hold-to-talk (a terminal sends no key release): a key
   held for more than 0.7 s counts as the second press and stops the recording.
@@ -448,6 +451,7 @@ the speaker):
   character is voiced as its escape. ADR 0031 asks for the same escaping and
   cap as the screen, and that is what is done.
 - A named voice must speak a language the SOUL allows; where the list has no voice of the SOUL's region (`en-GB`, `pt-PT`) the voice of that language may be named, which is also the voice such a personality gets without naming one.
+- `main::run` passes the result of `speech_setup` to the interface, and `tui::run` calls `opening(&setup)` and a terminal: those calls are not covered by a test (`opening`, `dispatch` and `worker` are).
 - `tui::run` calls `opening(&setup)` and then needs a terminal: that one call is not covered by a test, `opening` itself is.
 - The line `println!` that shows a failure of the voice in `plain::run` is not covered by a test; `spoken_line`, which makes it, is.
 - At most three replies wait to be spoken, the one playing included; a fourth

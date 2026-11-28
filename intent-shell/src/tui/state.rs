@@ -490,9 +490,11 @@ impl State {
                     self.input.push(' ');
                 }
                 self.input.push_str(&text);
-                self.blocks.push(Block::Note(
-                    "▸ heard: read it, edit it if it is wrong, then press Enter to send".to_owned(),
-                ));
+                // The whole of it, wrapped: the input line shows only its end, and the
+                // start of what was heard is where a mishearing matters most.
+                self.blocks.push(Block::Note(format!(
+                    "▸ heard: {text}\n  read it, edit it if it is wrong, then press Enter to send"
+                )));
             }
             Err(why) => self.blocks.push(Block::Note(format!("▸ {why}"))),
         }
@@ -1501,6 +1503,27 @@ mod tests {
         assert_eq!(
             state.on_key(press(KeyCode::Enter)),
             Effect::Submit("list downloads!".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_long_transcript_is_shown_whole_in_the_history_for_the_person_to_read_before_sending() {
+        let mut state = listening_state();
+        talking(&mut state);
+        state.on_key(press(KeyCode::Enter));
+        let long = format!("delete the first folder {}", "and then list it ".repeat(20));
+        state.on_event(Event::Heard(state.listen_gen, Ok(long.clone())));
+        let shown: Vec<&str> = state
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Note(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            shown.iter().any(|note| note.contains(&long)),
+            "the note does not hold what was heard: {shown:?}"
         );
     }
 

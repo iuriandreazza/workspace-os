@@ -428,6 +428,27 @@ fn watch_termination() {
     }
 }
 
+/// Send what the interface decided to the thread it is for. `true` when it is to quit.
+fn dispatch(
+    effect: Effect,
+    (requests, replies, listens): (&Sender<String>, &Sender<Reply>, &Sender<Listen>),
+) -> bool {
+    match effect {
+        Effect::Nothing => {}
+        Effect::Quit => return true,
+        Effect::Submit(request) => {
+            let _ = requests.send(request);
+        }
+        Effect::Reply(reply) => {
+            let _ = replies.send(reply);
+        }
+        Effect::Listen(command) => {
+            let _ = listens.send(command);
+        }
+    }
+    false
+}
+
 fn event_loop(
     terminal: &mut DefaultTerminal,
     state: &mut State,
@@ -466,18 +487,8 @@ fn event_loop(
                 }
                 _ => Effect::Nothing,
             };
-            match effect {
-                Effect::Nothing => {}
-                Effect::Quit => return Ok(()),
-                Effect::Submit(request) => {
-                    let _ = requests.send(request);
-                }
-                Effect::Reply(reply) => {
-                    let _ = replies.send(reply);
-                }
-                Effect::Listen(command) => {
-                    let _ = listens.send(command);
-                }
+            if dispatch(effect, (requests, replies, listens)) {
+                return Ok(());
             }
         }
         loop {
@@ -1387,6 +1398,51 @@ mod tests {
         assert!(text.contains(r#""event":"transcript""#), "{text}");
         assert!(text.contains(r#""event":"reply""#), "{text}");
         let _ = std::fs::remove_file(&log);
+    }
+
+    #[test]
+    fn what_the_interface_decides_is_sent_to_the_thread_it_is_for() {
+        let ((request_tx, requests), (reply_tx, replies), (listen_tx, listens)) =
+            (channel(), channel(), channel());
+        let senders = (&request_tx, &reply_tx, &listen_tx);
+        assert!(!dispatch(Effect::Nothing, senders));
+        assert!(!dispatch(Effect::Submit("go".to_owned()), senders));
+        assert!(!dispatch(Effect::Reply(Reply::Yes), senders));
+        assert!(!dispatch(Effect::Listen(Listen::Start(7)), senders));
+        assert!(dispatch(Effect::Quit, senders));
+        assert_eq!(requests.try_recv().unwrap(), "go");
+        assert_eq!(replies.try_recv().unwrap(), Reply::Yes);
+        assert_eq!(listens.try_recv().unwrap(), Listen::Start(7));
+        assert!(requests.try_recv().is_err() && replies.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_failure_of_the_voice_reaches_the_interface_as_a_note() {
+        let speaking = Speaking::default();
+        let setup = SpeechSetup {
+            ear: None,
+            listen_language: None,
+            mouth: Some(Mouth::new(
+                Box::new(FakeSynthesizer {
+                    fails: true,
+                    ..FakeSynthesizer::with(&["pt_BR-cadu-medium"])
+                }),
+                Box::new(FakePlayback::default()),
+                voice("cadu").unwrap(),
+                speaking,
+            )),
+        };
+        let (events_tx, events) = channel();
+        let (_listen_tx, listens) = channel();
+        let shared = SharedLog::new(Box::new(SharedMemory::default()));
+        let (talker, closing) = start_speech(setup, shared, &events_tx, listens);
+        talker.unwrap().say("Done.".to_owned());
+        let note = events.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(&note, Event::Note(text) if text.starts_with("▸ speech is off for this reply")),
+            "{note:?}"
+        );
+        drop(closing);
     }
 
     #[test]
