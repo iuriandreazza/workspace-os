@@ -450,9 +450,8 @@ the speaker):
   mark): audio has no equivalent, and the text of a reply is escaped, so an odd
   character is voiced as its escape. ADR 0031 asks for the same escaping and
   cap as the screen, and that is what is done.
-- A named voice must speak a language the SOUL allows; where the list has no voice of the SOUL's region (`en-GB`, `pt-PT`) the voice of that language may be named, which is also the voice such a personality gets without naming one.
-- `main::run` passes the result of `speech_setup` to the interface, and `tui::run` calls `opening(&setup)` and a terminal: those calls are not covered by a test (`opening`, `dispatch` and `worker` are).
-- `tui::run` calls `opening(&setup)` and then needs a terminal: that one call is not covered by a test, `opening` itself is.
+- A named voice must speak a language the SOUL allows, with one allowance: where the list has no voice of the SOUL's region (`en-GB`, `pt-PT`) the voice of that language may be named, which is also the voice such a personality gets without naming one. Where the list has no voice of the language at all (`es`), no voice may be named, and a personality that names none is spoken with the first voice of the list: an inconsistency kept on purpose, since there is nothing to name.
+- `main::run` passes the result of `speech_setup` to the interface, and `tui::run` calls `opening(&setup)` and then needs a terminal: those calls are not covered by a test (`opening`, `dispatch`, `worker` and `speech_setup` are).
 - The line `println!` that shows a failure of the voice in `plain::run` is not covered by a test; `spoken_line`, which makes it, is.
 - At most three replies wait to be spoken, the one playing included; a fourth
   is not spoken and says so. Nothing stops a reply that is playing.

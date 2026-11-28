@@ -57,8 +57,8 @@ misled.
 Also recorded here, because ADR 0031 is silent on them and the code depends on
 them: Piper answers an unknown voice with its default voice, so the voice is
 checked against `GET /voices` before every utterance; `POST /download` is never
-called; a Piper install needs a path of fewer than 160 bytes to its
-`espeak-ng-data`.
+called; the macOS `piper-tts` 1.8.0 wheel needs a path of fewer than 160 bytes to its
+`espeak-ng-data` (measured there; the cause is a 160-byte buffer in its espeak-ng).
 
 ## Consequences
 

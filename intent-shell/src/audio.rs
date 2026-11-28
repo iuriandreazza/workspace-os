@@ -499,14 +499,17 @@ mod tests {
         // Already there and fine.
         assert!(private_directory_of(&made, uid).is_ok());
         // Open to others.
-        let open = base.join("open");
-        fs::create_dir(&open).unwrap();
-        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(
-            private_directory_of(&open, uid)
-                .unwrap_err()
-                .contains("not a private directory")
-        );
+        for mode in [0o755, 0o750, 0o770, 0o701] {
+            let open = base.join(format!("open-{mode:o}"));
+            fs::create_dir(&open).unwrap();
+            fs::set_permissions(&open, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(
+                private_directory_of(&open, uid)
+                    .unwrap_err()
+                    .contains("not a private directory"),
+                "{mode:o}"
+            );
+        }
         // Somebody else's: the owner is not who we say we are.
         assert!(private_directory_of(&made, uid + 1).is_err());
         // A link, even to a good directory, and a file.
