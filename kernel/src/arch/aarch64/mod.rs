@@ -288,3 +288,58 @@ pub fn memory_attributes(address: usize) -> Option<u8> {
     // Bit 0 is F: the translation aborted.
     (par & 1 == 0).then_some((par >> 56) as u8)
 }
+
+// ---- What EL0 may do (ADR 0039) -------------------------------------------
+
+/// `SCTLR_EL1` bits that decide what EL0 may do without a trap: `SA0` is the
+/// stack alignment check at EL0 and must be set; the rest must be clear. `E0E`
+/// is big-endian EL0 data, `UCT` and `UCI` and `DZE` let EL0 read `CTR_EL0`,
+/// run cache maintenance and `dc zva`, `UMA` lets EL0 change DAIF, and `nTWI`
+/// and `nTWE` clear make `wfi` and `wfe` at EL0 trap.
+const SCTLR_SA0: u64 = 1 << 4;
+const SCTLR_EL0_MUST_BE_CLEAR: u64 =
+    (1 << 24) | (1 << 15) | (1 << 26) | (1 << 14) | (1 << 9) | (1 << 16) | (1 << 18);
+
+/// Sets what ADR 0039 says about FP and SIMD and the EL0 bits of the system
+/// registers. Their values are unknown after a drop from EL2 or EL3 and the
+/// firmware's on the bootloader path, so nothing is inherited.
+pub fn init_user_registers() {
+    let sctlr = (system_control() | SCTLR_SA0) & !SCTLR_EL0_MUST_BE_CLEAR;
+    // SAFETY: `CPACR_EL1` zero traps FP, SIMD and SVE at every level (the kernel
+    // is soft-float and uses none); `CNTKCTL_EL1` zero keeps EL0 away from the
+    // counter and the timers; the `SCTLR_EL1` change touches only the bits named
+    // above and keeps the MMU, the caches and `WXN` as they are.
+    unsafe {
+        asm!(
+            "msr cpacr_el1, xzr",
+            "msr cntkctl_el1, xzr",
+            "msr sctlr_el1, {sctlr}",
+            "isb",
+            sctlr = in(reg) sctlr,
+            options(nostack)
+        );
+    }
+}
+
+/// Panics unless the registers `init_user_registers` set read back as set.
+pub fn verify_user_registers() {
+    let (cpacr, cntkctl): (u64, u64);
+    // SAFETY: reading system registers has no side effects.
+    unsafe {
+        asm!("mrs {}, cpacr_el1", out(reg) cpacr, options(nomem, nostack, preserves_flags));
+        asm!("mrs {}, cntkctl_el1", out(reg) cntkctl, options(nomem, nostack, preserves_flags));
+    }
+    let sctlr = system_control();
+    assert!(
+        cpacr == 0,
+        "user space: CPACR_EL1 is {cpacr:#x}: FP, SIMD or SVE do not trap"
+    );
+    assert!(
+        cntkctl == 0,
+        "user space: CNTKCTL_EL1 is {cntkctl:#x}: EL0 can reach the counter or a timer"
+    );
+    assert!(
+        sctlr & SCTLR_SA0 != 0 && sctlr & SCTLR_EL0_MUST_BE_CLEAR == 0,
+        "user space: SCTLR_EL1 is {sctlr:#x}: EL0 can do more than ADR 0039 allows"
+    );
+}

@@ -15,6 +15,7 @@
 use core::arch::asm;
 use core::fmt::{self, Write};
 use core::ops::Range;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use devicetree::Region;
 
@@ -119,19 +120,19 @@ const MAX_TABLES: usize = 512;
 
 /// Tables taken from the frame allocator, which the kernel reaches through
 /// `pointer_to`.
-struct FrameTables<'a, 'f> {
+struct FrameTables<'a, 'f, const TABLES: usize = MAX_TABLES> {
     frames: &'a mut FrameAllocator<'f>,
-    owned: [u64; MAX_TABLES],
+    owned: [u64; TABLES],
     count: usize,
 }
 
-impl TableRead for FrameTables<'_, '_> {
+impl<const TABLES: usize> TableRead for FrameTables<'_, '_, TABLES> {
     fn table(&self, address: u64) -> &Table {
         PhysicalTables.table(address)
     }
 }
 
-impl TableMemory for FrameTables<'_, '_> {
+impl<const TABLES: usize> TableMemory for FrameTables<'_, '_, TABLES> {
     fn allocate(&mut self) -> Option<u64> {
         let slot = self.owned.get_mut(self.count)?;
         let address = self.frames.alloc()?;
@@ -161,7 +162,7 @@ impl TableMemory for FrameTables<'_, '_> {
     }
 }
 
-impl FrameTables<'_, '_> {
+impl<const TABLES: usize> FrameTables<'_, '_, TABLES> {
     /// Makes the tables visible to the walker: clean and invalidate to the point
     /// of coherency by address, then wait for it.
     fn publish(&self) {
@@ -423,6 +424,8 @@ pub fn init(
     crate::board::use_console_at(console as usize);
     crate::board::use_interrupt_controller_at(controller.0 as usize, controller.1 as usize);
     drop_lower_half(empty);
+    EMPTY_ROOT.store(empty, Ordering::Relaxed);
+    LOWER_ROOT.store(empty, Ordering::Relaxed);
     Ok(())
 }
 
@@ -745,6 +748,213 @@ fn verify_lower_half_is_empty(
         out,
         "mmu: lower half dropped: TCR_EL1.EPD0 set, root at {lower_root:#x} holds {leaves} leaves, {count} addresses translate to nothing"
     );
+}
+
+// ---- The lower half, one per process (ADR 0039) --------------------------
+
+/// The root with no entry the lower half points at when no process runs.
+static EMPTY_ROOT: AtomicU64 = AtomicU64::new(0);
+/// The root `TTBR0_EL1` holds now, as the kernel last set it.
+static LOWER_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// Gives the lower half its shape for the processes: 48 bits, 4 KiB, no tagged
+/// addresses, and walks on, through the empty root until a process runs. `T0SZ`
+/// changes with the walks off (the walker must never read a table of one shape with
+/// the size of the other, ADR 0033), and `EPD0` is cleared only after the TLB is
+/// clean. One block of register operations, touching no memory.
+pub fn enable_user_half() {
+    let tcr =
+        (read_tcr() & !kernelvm::TCR_USER_HALF_MASK) | kernelvm::TCR_USER_HALF | kernelvm::TCR_EPD0;
+    // SAFETY: the lower half has no entry (`EPD0` was set by `drop_lower_half`
+    // and is kept), so no translation depends on the fields that change; the
+    // kernel runs from the upper half, which the write does not touch.
+    unsafe {
+        asm!(
+            "msr tcr_el1, {off}",
+            "isb",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            "msr tcr_el1, {on}",
+            "isb",
+            off = in(reg) tcr,
+            on = in(reg) tcr & !kernelvm::TCR_EPD0,
+            options(nostack)
+        );
+    }
+}
+
+/// Whether the lower half is the idle one: the empty root, walks enabled and
+/// shaped for the processes. True before the first process and after the last.
+pub fn lower_half_is_idle() -> bool {
+    let tcr = read_tcr();
+    read_ttbr0() == EMPTY_ROOT.load(Ordering::Relaxed)
+        && LOWER_ROOT.load(Ordering::Relaxed) == EMPTY_ROOT.load(Ordering::Relaxed)
+        && tcr & kernelvm::TCR_EPD0 == 0
+        && tcr & kernelvm::TCR_USER_HALF_MASK == kernelvm::TCR_USER_HALF
+}
+
+/// Points the lower half at the process whose root is `root`, or at the empty
+/// root for `None` (a kernel thread). No ASID: the TLB is invalidated by every
+/// change (ADR 0039).
+pub fn switch_lower_half(root: Option<u64>) {
+    let target = root.unwrap_or_else(|| EMPTY_ROOT.load(Ordering::Relaxed));
+    if LOWER_ROOT.swap(target, Ordering::Relaxed) == target {
+        return;
+    }
+    // SAFETY: `target` is the empty root or the complete root of a live process,
+    // built and published by `UserBuilder`; the kernel runs from the upper half.
+    unsafe {
+        asm!(
+            "msr ttbr0_el1, {target}",
+            "isb",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            target = in(reg) target,
+            options(nostack)
+        );
+    }
+}
+
+#[derive(Debug)]
+pub enum UserSpaceError {
+    OutOfFrames,
+    Map(MapError),
+}
+
+impl fmt::Display for UserSpaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfFrames => f.write_str("no frame left for the program"),
+            Self::Map(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// The most tables a program's lower half takes: the root, and a level 1, 2 and 3
+/// table each for the image and for the stack at the top of the range, with room
+/// to spare. A program that needs more fails to load (`OutOfFrames`), and the
+/// stack of the boot thread, which builds it, stays small.
+const USER_TABLES: usize = 16;
+
+/// Builds a process's lower half from frames of `frames`: each page is a frame
+/// zeroed when it is taken (so no program reads what a kernel structure or another
+/// process left in it) with its first bytes copied in. The tables are published
+/// to the walker and the instruction cache made coherent before the root is used.
+pub struct UserBuilder<'a, 'f> {
+    tables: FrameTables<'a, 'f, USER_TABLES>,
+    types: MemoryTypes,
+    root: u64,
+}
+
+impl<'a, 'f> UserBuilder<'a, 'f> {
+    pub fn new(frames: &'a mut FrameAllocator<'f>) -> Result<Self, UserSpaceError> {
+        let types = memory_types().map_err(|_| UserSpaceError::OutOfFrames)?;
+        let mut tables = FrameTables {
+            frames,
+            owned: [0; USER_TABLES],
+            count: 0,
+        };
+        let root = Mapper::new(&mut tables, types)
+            .map_err(UserSpaceError::Map)?
+            .root();
+        Ok(Self {
+            tables,
+            types,
+            root,
+        })
+    }
+
+    /// Maps one page at `at` with `permissions` and `contents` at its start.
+    pub fn map_page(
+        &mut self,
+        at: u64,
+        permissions: Permissions,
+        contents: &[u8],
+    ) -> Result<(), UserSpaceError> {
+        assert!(contents.len() as u64 <= kernelvm::PAGE_SIZE);
+        let frame = self
+            .tables
+            .frames
+            .alloc()
+            .ok_or(UserSpaceError::OutOfFrames)?;
+        // SAFETY: the frame was just handed out, so nothing else uses it, and the
+        // linear map covers it at `pointer_to(frame)`; the page is written whole.
+        unsafe {
+            let page = pointer_to(frame) as *mut u8;
+            core::ptr::write_bytes(page, 0, kernelvm::PAGE_SIZE as usize);
+            core::ptr::copy_nonoverlapping(contents.as_ptr(), page, contents.len());
+        }
+        let mapped = Mapper::resume(&mut self.tables, self.types, self.root).map_user_page(
+            at,
+            frame,
+            permissions,
+        );
+        if let Err(error) = mapped {
+            // The frame is in no table, so the tree walk would never find it.
+            self.tables
+                .frames
+                .free(frame)
+                .expect("the page's frame was just allocated");
+            return Err(match error {
+                MapError::OutOfFrames => UserSpaceError::OutOfFrames,
+                other => UserSpaceError::Map(other),
+            });
+        }
+        Ok(())
+    }
+
+    /// Makes what was built usable: tables visible to the walker, written
+    /// instructions visible to instruction fetch. Returns the root.
+    pub fn finish(self) -> u64 {
+        self.tables.publish();
+        // SAFETY: cache and TLB maintenance that changes no data. The pages
+        // were written through the data cache, and instruction fetch must not see
+        // older bytes of a frame an earlier process left behind.
+        unsafe {
+            asm!(
+                "ic ialluis",
+                "dsb ish",
+                "isb",
+                options(nostack, preserves_flags)
+            )
+        };
+        self.root
+    }
+
+    /// Gives back everything built so far, after an error.
+    pub fn abandon(self) {
+        let Self { tables, root, .. } = self;
+        release_user_space(tables.frames, root);
+    }
+}
+
+/// Gives every frame of the process rooted at `root` back to `frames`: its pages
+/// and its tables. The caller has switched the lower half away from it.
+pub fn release_user_space(frames: &mut FrameAllocator, root: u64) -> usize {
+    kernelvm::release_user_tree(&PhysicalTables, root, |frame| {
+        frames
+            .free(frame)
+            .expect("a frame of a process was handed out by the allocator and is freed once");
+    })
+}
+
+/// Walks a process's tables against ADR 0039 and returns what it found.
+pub fn audit_user_space(root: u64) -> kernelvm::UserAudit {
+    let types = memory_types().unwrap_or_else(|e| panic!("mmu: {e}"));
+    kernelvm::audit_user(&PhysicalTables, root, types)
+}
+
+/// The leaf of a process's tables for `address`, for a system call to follow.
+pub fn user_chunks(
+    root: u64,
+    address: u64,
+    length: u64,
+    write: bool,
+    copy: impl FnMut(u64, usize),
+) -> Result<(), kernelvm::UserAccessError> {
+    kernelvm::for_each_user_chunk(&PhysicalTables, root, address, length, write, copy)
 }
 
 // ---- Pages added to the live upper half (ADR 0029, 0037) -----------------

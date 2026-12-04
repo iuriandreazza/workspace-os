@@ -1,0 +1,23 @@
+[package]
+name = "user-programs"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "The programs the kernel runs in user space (ADR 0039): the first one and the ones the boot test uses"
+publish = false
+
+# Its own workspace: the kernel's build script builds it for the same bare-metal
+# target with a target directory of its own, and the root workspace must not
+# claim it as a member.
+[workspace]
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+strip = "symbols"

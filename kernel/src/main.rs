@@ -6,11 +6,14 @@ extern crate alloc;
 mod arch;
 mod board;
 mod drivers;
+mod exclusive;
 mod heap;
 mod interrupts;
 mod log;
 mod memory;
 mod memory_image;
+mod process;
+mod syscall;
 mod threads;
 
 use core::panic::PanicInfo;
@@ -227,6 +230,7 @@ pub extern "C" fn kernel_main(
     );
     interrupts::selftest(&mut console, &wiring, entered_at_el3 == 1);
     threads::selftest(&mut console);
+    process::selftest(&mut console);
     #[cfg(feature = "selftest-heap-exhaustion")]
     heap::exhaust(&mut console);
 

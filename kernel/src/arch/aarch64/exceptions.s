@@ -45,9 +45,11 @@ exception_vectors:
     .balign 0x80
     unhandled 6
     unhandled 7
-    // Lower EL, AArch64: no user space yet.
-    unhandled 8
-    unhandled 9
+    // Lower EL, AArch64: a program in user space (ADR 0039).
+    b    user_sync_exception_entry
+    .balign 0x80
+    b    user_irq_exception_entry
+    .balign 0x80
     unhandled 10
     unhandled 11
     // Lower EL, AArch32: never supported.
@@ -80,6 +82,29 @@ exception_vectors:
     sub  sp, sp, #FRAME_SIZE
     str  x0, [sp, #FRAME_SP]
     mrs  x0, tpidr_el1
+    exception_context \handler
+.endm
+
+// The entry from EL0 (ADR 0039). SP_EL1 is whatever the last return to EL0 left
+// in it, which is the top of the exception stack: the nested-exception test
+// above would read that as a nested exception, and there is nothing to test, an
+// entry from EL0 cannot be nested. The frame's SP slot holds the top, so the
+// return to EL0 leaves SP_EL1 where the next entry expects it.
+.macro user_exception_entry name, handler
+\name:
+    msr  tpidr_el1, x0
+    adrp x0, __exception_stack_top
+    add  x0, x0, :lo12:__exception_stack_top
+    mov  sp, x0
+    sub  sp, sp, #FRAME_SIZE
+    str  x0, [sp, #FRAME_SP]
+    mrs  x0, tpidr_el1
+    exception_context \handler
+.endm
+
+// Saves the context into the frame at SP, calls `handler` with it, and returns
+// into whatever the frame holds then.
+.macro exception_context handler
     stp  x0, x1, [sp, #0]
     stp  x2, x3, [sp, #16]
     stp  x4, x5, [sp, #32]
@@ -150,6 +175,8 @@ exception_vectors:
 
 exception_entry sync_exception_entry, handle_sync_exception
 exception_entry irq_exception_entry, handle_irq_exception
+user_exception_entry user_sync_exception_entry, handle_user_sync
+user_exception_entry user_irq_exception_entry, handle_user_irq
 
 nested_exception_entry:
     mov  x0, #16

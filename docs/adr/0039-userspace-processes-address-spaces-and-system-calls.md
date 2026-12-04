@@ -1,7 +1,7 @@
 ---
 title: "ADR 0039: Userspace: processes with their own lower half, a system call ABI, and a fault from EL0 that kills only the process"
 type: adr
-status: proposed
+status: accepted
 created: 2026-11-30
 updated: 2026-11-30
 tags: [kernel, userspace, el0, mmu, syscall, scheduler, safety]
@@ -184,6 +184,9 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   |---|---|---|---|
   | 0 | `exit` | `x0` = status | ends the process; the kernel reports the status |
   | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, in one piece (as one `klog!` line is, ADR 0037: IRQs masked for the whole write), and returns the length |
+  | 2 | `yield` | none | gives the core to the next ready thread and returns 0; added while implementing, so that a program can show that its registers survive a switch it asks for (the `context` test) |
+
+  The console line is `name[pid]: text`, one line per newline of the text, with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
 
   No file descriptors: ADR 0014 says resources are path-free, and K9 gives
   processes capabilities, not integers. `write` is the console because the
@@ -368,7 +371,7 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
    (`msr daifset`, `mrs` of an EL1 register), `wfi`, an FP instruction, a
-   misaligned `SP`, `brk`, an `svc` with a non-zero immediate. The report names
+   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate. The report names
    each reason.
 4. **Syscalls that are refused do not kill**: an unknown number returns `-1`; a
    `write` with a bad pointer (null, kernel address, a range that wraps, a
@@ -446,6 +449,7 @@ The existing boots stay unchanged except for the lines this ADR adds.
   branch-predictor flush. The CPU the gate runs on is not vulnerable to the
   first, and the gate cannot show either. A later ADR if the system ever runs
   untrusted code on such a core.
+- **QEMU TCG does not model the `SP` alignment check** (`SCTLR_EL1.SA0`): the kernel sets it and verifies the register, but no boot can show a misaligned `SP` killing a program, so the gate's killer for alignment is a misaligned `PC`.
 - **No FP/SIMD for user programs** and no per-process FP state.
 - **No PAN, no UAO, no BTI, no pointer authentication** for user or kernel;
   none exists on the gate's CPU and none is assumed.

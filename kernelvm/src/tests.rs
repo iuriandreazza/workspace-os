@@ -1414,3 +1414,240 @@ fn a_thread_slot_maps_its_upper_half_and_leaves_the_lower_one_as_guard() {
     // Sixty-four slots fit the window with room to spare.
     assert!(thread_stack(63).end <= THREAD_STACK_BASE + THREAD_STACK_WINDOW);
 }
+
+// ---- User space (ADR 0039) ----
+
+const USER_TYPES: MemoryTypes = TYPES;
+
+/// A process's root with `pages` mapped from `USER_BASE`, each to the frame
+/// `frame_base + n * PAGE_SIZE` (frames of "RAM", not of the arena).
+fn process(arena: &mut Arena, pages: &[(u64, u64, Permissions)]) -> u64 {
+    let mut mapper = Mapper::new(arena, USER_TYPES).unwrap();
+    for &(at, frame, permissions) in pages {
+        mapper.map_user_page(at, frame, permissions).unwrap();
+    }
+    mapper.root()
+}
+
+#[test]
+fn a_user_page_is_for_el0_not_global_and_never_executable_at_el1() {
+    let mut arena = Arena::new(16);
+    let root = process(
+        &mut arena,
+        &[
+            (USER_BASE, 0x8000_0000, Permissions::UserText),
+            (USER_BASE + 0x1000, 0x8000_1000, Permissions::UserReadOnly),
+            (USER_BASE + 0x2000, 0x8000_2000, Permissions::UserReadWrite),
+        ],
+    );
+    let text = translate(&arena, root, USER_BASE).unwrap();
+    assert!(text.user_accessible && text.user_executable && !text.writable && !text.executable);
+    let data = translate(&arena, root, USER_BASE + 0x2000).unwrap();
+    assert!(data.user_accessible && !data.user_executable && data.writable && !data.executable);
+    assert_eq!(text.permissions(TYPES), Some(Permissions::UserText));
+    assert_eq!(
+        translate(&arena, root, USER_BASE + 0x1000)
+            .unwrap()
+            .permissions(TYPES),
+        Some(Permissions::UserReadOnly)
+    );
+    assert_eq!(data.permissions(TYPES), Some(Permissions::UserReadWrite));
+    // `nG` is bit 11 of every leaf.
+    let leaf_table = page_table(&arena, root, USER_BASE);
+    for slot in 16..19 {
+        assert_ne!(arena.table(leaf_table).0[slot] & (1 << 11), 0);
+    }
+    let audit = audit_user(&arena, root, TYPES);
+    assert_eq!(
+        (audit.text, audit.read_only, audit.read_write, audit.wrong),
+        (0x1000, 0x1000, 0x1000, None)
+    );
+}
+
+#[test]
+fn only_user_pages_inside_the_user_range_can_be_mapped_for_a_process() {
+    let mut arena = Arena::new(16);
+    let mut mapper = Mapper::new(&mut arena, USER_TYPES).unwrap();
+    for (at, permissions) in [
+        (0, Permissions::UserReadWrite),
+        (USER_BASE - 0x1000, Permissions::UserReadWrite),
+        (USER_END, Permissions::UserReadWrite),
+        (KERNEL_OFFSET, Permissions::UserReadWrite),
+        (USER_BASE, Permissions::ReadWrite),
+        (USER_BASE, Permissions::Text),
+        (USER_BASE, Permissions::Device),
+    ] {
+        assert_eq!(
+            mapper.map_user_page(at, 0x8000_0000, permissions),
+            Err(MapError::NotUserPage),
+            "{at:#x} {permissions:?}"
+        );
+    }
+    assert_eq!(
+        mapper.map_user_page(USER_BASE + 1, 0x8000_0000, Permissions::UserText),
+        Err(MapError::Unaligned)
+    );
+    assert_eq!(
+        mapper.map_user_page(USER_END - 0x1000, 0x8000_0000, Permissions::UserReadWrite),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_audit_of_a_kernel_root_still_refuses_a_page_for_el0() {
+    let mut arena = Arena::new(16);
+    let mut mapper = Mapper::new(&mut arena, TYPES).unwrap();
+    // A user page placed in the upper half by mistake.
+    mapper
+        .map_range(
+            KERNEL_OFFSET + 0x10_0000,
+            0x8000_0000,
+            0x1000,
+            Permissions::UserReadWrite,
+        )
+        .unwrap();
+    let root = mapper.root();
+    let report = audit(&arena, root, UPPER_BASE, &open());
+    assert_eq!(report.user_reachable, Some(KERNEL_OFFSET + 0x10_0000));
+    assert!(!report.is_clean());
+}
+
+#[test]
+fn a_user_audit_finds_a_kernel_page_a_block_and_a_global_page() {
+    let mut arena = Arena::new(16);
+    let root = process(
+        &mut arena,
+        &[(USER_BASE, 0x8000_0000, Permissions::UserText)],
+    );
+    let table = page_table(&arena, root, USER_BASE);
+    assert_eq!(audit_user(&arena, root, TYPES).wrong, None);
+    // Clear `nG`.
+    arena.table_mut(table).0[16] &= !(1 << 11);
+    assert_eq!(audit_user(&arena, root, TYPES).wrong, Some(USER_BASE));
+    arena.table_mut(table).0[16] |= 1 << 11;
+    // No EL0 access.
+    arena.table_mut(table).0[16] &= !(1 << 6);
+    assert_eq!(audit_user(&arena, root, TYPES).wrong, Some(USER_BASE));
+    arena.table_mut(table).0[16] |= 1 << 6;
+    // Executable at EL1.
+    arena.table_mut(table).0[16] &= !PRIVILEGED_EXECUTE_NEVER;
+    assert_eq!(audit_user(&arena, root, TYPES).wrong, Some(USER_BASE));
+    arena.table_mut(table).0[16] |= PRIVILEGED_EXECUTE_NEVER;
+    // Writable and executable at EL0.
+    arena.table_mut(table).0[16] &= !READ_ONLY;
+    assert_eq!(audit_user(&arena, root, TYPES).wrong, Some(USER_BASE));
+}
+
+#[test]
+fn a_user_buffer_is_checked_page_by_page_and_copied_in_pieces() {
+    let mut arena = Arena::new(16);
+    let root = process(
+        &mut arena,
+        &[
+            (USER_BASE, 0x8000_0000, Permissions::UserReadWrite),
+            (USER_BASE + 0x1000, 0x9000_0000, Permissions::UserReadWrite),
+            (USER_BASE + 0x2000, 0xa000_0000, Permissions::UserReadOnly),
+            // A hole at +0x3000.
+            (USER_BASE + 0x4000, 0xb000_0000, Permissions::UserReadWrite),
+        ],
+    );
+    let pieces = |address, length, write| {
+        let mut found = Vec::new();
+        let result = for_each_user_chunk(&arena, root, address, length, write, |p, n| {
+            found.push((p, n))
+        });
+        (result, found)
+    };
+    // Inside one page.
+    assert_eq!(
+        pieces(USER_BASE + 0x10, 0x20, false),
+        (Ok(()), vec![(0x8000_0010, 0x20)])
+    );
+    // Across a page boundary: two pieces, each in its own frame.
+    assert_eq!(
+        pieces(USER_BASE + 0xff0, 0x20, false),
+        (Ok(()), vec![(0x8000_0ff0, 0x10), (0x9000_0000, 0x10)])
+    );
+    // Ending exactly at a page end.
+    assert_eq!(
+        pieces(USER_BASE + 0xff0, 0x10, false),
+        (Ok(()), vec![(0x8000_0ff0, 0x10)])
+    );
+    // Nothing: a null pointer with no length is not a fault.
+    assert_eq!(pieces(0, 0, false), (Ok(()), vec![]));
+    // Read only is readable, not writable.
+    assert!(pieces(USER_BASE + 0x2000, 8, false).0.is_ok());
+    assert_eq!(
+        pieces(USER_BASE + 0x2000, 8, true).0,
+        Err(UserAccessError::NotAllowed)
+    );
+    // A hole in the middle: nothing is copied, not even the first page.
+    assert_eq!(
+        pieces(USER_BASE + 0x2ff0, 0x2000, false),
+        (Err(UserAccessError::NotMapped), vec![])
+    );
+    // From the writable page over the read only one into the hole.
+    assert_eq!(
+        pieces(USER_BASE + 0x1ff0, 0x2000, false),
+        (Err(UserAccessError::NotMapped), vec![])
+    );
+}
+
+#[test]
+fn a_user_pointer_outside_the_user_range_or_wrapping_is_refused_before_any_walk() {
+    let mut arena = Arena::new(16);
+    let root = process(
+        &mut arena,
+        &[(USER_BASE, 0x8000_0000, Permissions::UserReadWrite)],
+    );
+    for (address, length) in [
+        (0, 1),
+        (USER_BASE - 1, 2),
+        (USER_END - 1, 2),
+        (USER_END, 1),
+        (KERNEL_OFFSET, 8),
+        (LINEAR_BASE, 8),
+        (u64::MAX, 2),
+        (USER_BASE, u64::MAX),
+        (USER_BASE, USER_END),
+    ] {
+        assert_eq!(
+            for_each_user_chunk(&arena, root, address, length, false, |_, _| panic!(
+                "copied"
+            )),
+            Err(UserAccessError::OutsideUserRange),
+            "{address:#x} + {length:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_tree_of_a_process_is_released_frame_by_frame_exactly_once() {
+    let mut arena = Arena::new(16);
+    let root = process(
+        &mut arena,
+        &[
+            (USER_BASE, 0x8000_0000, Permissions::UserText),
+            (USER_BASE + 0x1000, 0x8000_1000, Permissions::UserReadWrite),
+            (USER_STACK.start, 0x8000_2000, Permissions::UserReadWrite),
+            (USER_END - 0x1000, 0x8000_3000, Permissions::UserReadWrite),
+        ],
+    );
+    let tables = arena.tables.len();
+    let mut released = Vec::new();
+    let count = release_user_tree(&arena, root, |frame| released.push(frame));
+    assert_eq!(count, 4 + tables);
+    assert_eq!(released.len(), count);
+    let mut sorted = released.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), released.len(), "a frame was released twice");
+    for page in [0x8000_0000u64, 0x8000_1000, 0x8000_2000, 0x8000_3000] {
+        assert!(released.contains(&page));
+    }
+    for table in 0..tables as u64 {
+        assert!(released.contains(&(ARENA_BASE + table * PAGE_SIZE)));
+    }
+    // The root goes last, so nothing walks a freed table.
+    assert_eq!(released.last(), Some(&root));
+}

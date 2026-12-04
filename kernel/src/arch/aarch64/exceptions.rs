@@ -28,6 +28,12 @@ pub struct TrapFrame {
 /// clear, and debug, SError and FIQ masked: no handler for those exists, and
 /// firmware or the boot code left them masked.
 const SPSR_EL1H: u64 = 0b0101 | (0b1101 << 6);
+/// `SPSR_EL1` of a program that starts: EL0 (AArch64, `M[4:0]` zero), IRQs
+/// unmasked and debug, SError and FIQ masked, as for a kernel thread (ADR 0039).
+const SPSR_EL0T: u64 = 0b1101 << 6;
+/// `SPSR_EL1.M[4:0]`, the execution state and the level and stack of the
+/// interrupted code: zero is AArch64 at EL0.
+const SPSR_MODE_MASK: u64 = 0b11111;
 
 impl TrapFrame {
     pub const ZERO: Self = Self {
@@ -59,6 +65,44 @@ impl TrapFrame {
         frame.spsr = SPSR_EL1H;
         frame
     }
+}
+
+impl TrapFrame {
+    /// The frame of a program that has not run yet (ADR 0039): it starts at `entry`
+    /// at EL0 with every register zero, on `stack_top`. The frame's own `SP` is the
+    /// top of the exception stack, where `SP_EL1` stands whenever EL0 runs.
+    pub fn new_user(entry: u64, stack_top: u64) -> Self {
+        let mut frame = Self::ZERO;
+        frame.elr = entry;
+        frame.sp_el0 = stack_top;
+        frame.sp = exception_stack_top();
+        frame.spsr = SPSR_EL0T;
+        frame
+    }
+
+    /// Whether the code this frame resumes runs at EL0.
+    pub fn is_user(&self) -> bool {
+        self.spsr & SPSR_MODE_MASK == 0
+    }
+
+    pub fn register(&self, number: usize) -> u64 {
+        self.x[number]
+    }
+
+    pub fn set_register(&mut self, number: usize, value: u64) {
+        self.x[number] = value;
+    }
+
+    pub fn pc(&self) -> u64 {
+        self.elr
+    }
+}
+
+fn exception_stack_top() -> u64 {
+    unsafe extern "C" {
+        safe static __exception_stack_top: u8;
+    }
+    core::ptr::addr_of!(__exception_stack_top) as u64
 }
 
 const _: () = {
@@ -214,6 +258,37 @@ extern "C" fn handle_sync_exception(frame: &mut TrapFrame) {
         syndrome: &syndrome,
     };
     panic!("unhandled synchronous exception: {report}");
+}
+
+/// Entered from `user_sync_exception_entry`: a synchronous exception taken at
+/// EL0 (ADR 0039). A system call returns into the program; anything else ends
+/// it, and the kernel and the other threads carry on.
+#[unsafe(no_mangle)]
+extern "C" fn handle_user_sync(frame: &mut TrapFrame) {
+    let syndrome = Syndrome::new(frame.esr);
+    if syndrome.class == EC_SVC_A64 && syndrome.iss & 0xffff == 0 {
+        // ELR already points past the SVC.
+        crate::syscall::handle(frame);
+        return;
+    }
+    let report = Report {
+        esr: frame.esr,
+        elr: frame.elr,
+        far: frame.far,
+        syndrome: &syndrome,
+    };
+    crate::process::kill_current(frame, format_args!("{report}"));
+}
+
+/// Entered from `user_irq_exception_entry`: the tick, taken at EL0. The same as
+/// at EL1: a program that spins is preempted.
+#[unsafe(no_mangle)]
+extern "C" fn handle_user_irq(frame: &mut TrapFrame) {
+    let before = crate::threads::counters().preemptions;
+    handle_irq_exception(frame);
+    if crate::threads::counters().preemptions != before {
+        crate::process::count_preemption_at_el0();
+    }
 }
 
 fn vector_description(index: u64) -> &'static str {

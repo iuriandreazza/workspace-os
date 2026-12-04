@@ -3,6 +3,8 @@ members = ["kernel", "devicetree", "physmem", "bootinfo", "kernelvm", "kernelhea
 # Host-side crates are members, but a bare `cargo run` or `cargo build` must
 # keep meaning the kernel: they build for the bare-metal target of
 # `.cargo/config.toml`, which std code cannot target.
+# `user/` is a workspace of its own: the kernel's build script builds it (ADR 0039).
+exclude = ["user"]
 default-members = ["kernel", "devicetree", "physmem", "bootinfo", "kernelvm", "kernelheap", "giclayout", "sched"]
 resolver = "3"
 
