@@ -563,6 +563,10 @@ fn a_held_lock_is_a_refusal_and_not_a_wait() {
     let result = store.apply(&change(SOUL_B, SOUL_C), &root());
     assert_eq!(result, Err(ApplyError::Locked));
     assert_eq!(fixture.text(), SOUL_B);
+    // Unlocked, not only closed: a process another test forks meanwhile keeps a copy of
+    // the descriptor, and with it the lock, until it execs.
+    // SAFETY: the descriptor belongs to `lock`, which is still open here.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) }, 0);
     drop(lock);
     assert_eq!(store.apply(&change(SOUL_B, SOUL_C), &root()), Ok(2));
 }
