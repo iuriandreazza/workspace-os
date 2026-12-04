@@ -131,7 +131,7 @@ threads in one process, and processes that block, are K9 and later.
   root in `TTBR0_EL1` is the empty one and the probes fault" run before the
   first process starts, and again when the boot test has ended every process.
   The audit gains the check that no leaf of the upper half has `AP[1]` set or
-  `UXN` clear (it only reported them; K8 makes it a condition), and that every
+  `UXN` clear (the audit already refused a user-reachable leaf; K8 adds the `UXN` check), and that every
   leaf of a process root is inside `USER_BASE..USER_END`.
 - Kernel pages stay mapped while EL0 runs (one `TTBR1`). Hardware that leaks
   kernel memory to EL0 by speculation (Meltdown-class) is not defended here;
@@ -252,7 +252,7 @@ ADR 0037). A line is printed before anything is freed, from the saved frame:
 
 (exact text fixed in the implementation; it names the process, the reason, the
 fault address and the program counter, never prints user memory), and a
-counter of kills is kept with the scheduler's. The kernel, the other processes
+counter of kills is kept in `process.rs`. The kernel, the other processes
 and the other threads continue; nothing in the kernel's own state depends on
 the dead process (no lock is ever held across an entry from EL0: the entry
 comes from EL0, where the kernel holds nothing).
@@ -510,6 +510,11 @@ The existing boots stay unchanged except for the lines this ADR adds.
 - **A user program that never issues a system call and spins is preempted only
   while the tick runs**; the tick is stopped at the end of the boot test (ADR
   0037), after which the boot's own programs have already finished.
+- **Loading a process runs with IRQs masked** for the whole build (every page is
+  zeroed and its cache lines maintained), bounded by the 16 tables a program may
+  have, about 5000 pages. Only images embedded in the kernel are loaded, so
+  nothing outside the kernel chooses the size; it is chunked before images can
+  come from elsewhere.
 - **A process's thread slot holds a mapped, unused kernel stack** (above).
 - **A process cannot be killed from outside** in K8 (no `kill`, no
   supervisor): only its own faults and its own exit end it. K9's capabilities

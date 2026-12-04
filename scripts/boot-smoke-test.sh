@@ -644,6 +644,7 @@ check_user_space() {
         'refused\[1\]: wrapping range: -2' \
         'refused\[1\]: past the user range: -2' \
         'refused\[1\]: unmapped page: -2' \
+        'refused\[1\]: into an unmapped page: -2' \
         'refused\[1\]: too long: -3' \
         'refused\[1\]: nothing: 0' \
         'refused\[1\]: a line: 7' \

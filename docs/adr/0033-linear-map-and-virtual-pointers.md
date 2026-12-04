@@ -9,6 +9,8 @@ tags: [kernel, memory, mmu, aarch64, bootloader, security]
 
 # ADR 0033: A linear map and virtual pointers (K4c)
 
+> **Amended by [ADR 0039](0039-userspace-processes-address-spaces-and-system-calls.md):** the lower half is the user half: an empty root is its idle state instead of `EPD0` set, and it holds a process's tables while one runs.
+
 ## Context
 
 ADR 0019 gave the kernel an upper half for its image and **kept a lower

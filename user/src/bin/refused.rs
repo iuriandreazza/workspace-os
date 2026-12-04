@@ -16,6 +16,8 @@ pub extern "C" fn _start() -> ! {
     write_number("past the user range: ", call(1, (1 << 39) - 8, 16));
     // The page below the stack is never mapped.
     write_number("unmapped page: ", call(1, (1u64 << 39) - 8 * 4096 - 8, 16));
+    // The data page is the last one of the program: the page after it is not mapped.
+    write_number("into an unmapped page: ", call(1, 0x203000 - 8, 16));
     write_number("too long: ", call(1, 0x200000, 257));
     write_number("nothing: ", call(1, 0, 0));
     write_number("a line: ", write("a line\n"));
