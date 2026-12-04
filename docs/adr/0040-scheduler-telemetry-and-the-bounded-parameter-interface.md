@@ -1,7 +1,7 @@
 ---
 title: "ADR 0040: Scheduler telemetry as a decision trace, and a bounded parameter block for the policy plane"
 type: adr
-status: proposed
+status: accepted
 created: 2026-11-30
 updated: 2026-11-30
 tags: [kernel, scheduler, policy, telemetry, watchdog, models]

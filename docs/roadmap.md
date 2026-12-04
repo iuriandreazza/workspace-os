@@ -146,8 +146,8 @@ and left out of the workspace's `default-members` (S3,
 
 | Item | Session | Status |
 |---|---|---|
-| P1 | ADR: telemetry the kernel exports and the bounded interface a policy may use. Starts from the `Policy` trait and the counters of ADR 0037 | in progress |
-| P2 | Trace collection under QEMU for scheduling decisions | blocked: P1 |
+| P1 | ADR: telemetry the kernel exports and the bounded interface a policy may use. Starts from the `Policy` trait and the counters of ADR 0037 | done |
+| P2 | Trace collection under QEMU for scheduling decisions | next |
 | P3 | First purpose-trained model, trained offline on the traces, for one scheduler decision; fixed heuristic as fallback with a watchdog | blocked: P2 |
 | P4 | Comparison against the heuristic on recorded workloads | blocked: P3 |
 
