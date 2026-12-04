@@ -1272,8 +1272,8 @@ fn a_named_pipe_in_the_history_directory_cannot_hang_the_shell() {
     run_yes(&fixture, true, &propose(SOUL_B));
     for name in ["00000001.json", "00000002.pending", ".lock"] {
         let _ = std::fs::remove_file(fixture.history().join(name));
-        // Not a child process: a forked child holds the locks other tests of this
-        // process hold, until it execs, and their writes would be refused as "locked".
+        // `mkfifo` the call and not the command: no child process is forked here for
+        // the sake of one fixture file.
         let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(
             fixture.history().join(name).as_os_str(),
         ))
