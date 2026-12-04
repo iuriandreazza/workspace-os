@@ -547,6 +547,15 @@ fn a_write_refuses_text_that_is_not_a_soul_even_with_an_approval() {
     assert_eq!(names, ["soul", "soul.history"], "no temporary file is left");
 }
 
+/// Unlocks and closes a lock a test took by hand. Closing alone is not enough: a process
+/// another test forks meanwhile keeps a copy of the descriptor, and with it the lock,
+/// until it execs.
+fn release(lock: std::fs::File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor belongs to `lock`, which is open for the whole call.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) }, 0);
+}
+
 #[test]
 fn a_held_lock_is_a_refusal_and_not_a_wait() {
     let fixture = Fixture::with_soul(SOUL_A);
@@ -563,11 +572,7 @@ fn a_held_lock_is_a_refusal_and_not_a_wait() {
     let result = store.apply(&change(SOUL_B, SOUL_C), &root());
     assert_eq!(result, Err(ApplyError::Locked));
     assert_eq!(fixture.text(), SOUL_B);
-    // Unlocked, not only closed: a process another test forks meanwhile keeps a copy of
-    // the descriptor, and with it the lock, until it execs.
-    // SAFETY: the descriptor belongs to `lock`, which is still open here.
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) }, 0);
-    drop(lock);
+    release(lock);
     assert_eq!(store.apply(&change(SOUL_B, SOUL_C), &root()), Ok(2));
 }
 
@@ -1447,7 +1452,7 @@ fn an_entry_that_could_not_be_settled_is_said_and_undo_does_not_guess() {
     );
     assert!(answers.root_asked.is_empty());
     assert_eq!(fixture.text(), SOUL_B);
-    drop(lock);
+    release(lock);
     let (undone, _) = run_yes(&fixture, true, &undo());
     assert!(
         done_text(&undone).contains("history entry 2"),
