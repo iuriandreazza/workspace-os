@@ -649,6 +649,7 @@ check_user_space() {
         'refused\[1\]: a line: 7' \
         'process 1 "refused" exited with status 0' \
         "user space: 14 illegal programs killed one by one, each reported, the kernel and the next program went on" \
+        'user space: 2 images refused, one that is not an ELF and one that needs more page tables than a program may have, and nothing was left behind' \
         'spinner\[1\]: released' \
         "context\[2\]: context intact" \
         'user space: [0-9]* preemptions of a program at EL0 by the tick, registers intact across them' \
@@ -667,26 +668,30 @@ check_user_space() {
     [[ "$count" =~ ^[0-9]+$ && "$count" -ge 2 ]] || fail "the tick took a program off the core '$count' times, expected at least 2"
     # Nothing a program prints after its illegal act may appear: it never got to.
     ! grep -q 'SURVIVED' <<< "$lines" || fail "an illegal program went on after the act that had to kill it"
-    # Each illegal program: the exception class, the address and the program counter.
+    # Each illegal program: the exception class, the syndrome's fault status (a
+    # permission fault where a page is there and refuses, a translation fault where
+    # nothing is mapped, so the bits of the tables are what is tested) and the
+    # address. The level of the linear map's fault is the mapping's, so it is a range.
     for spec in \
-        "kill_write_kernel_text 0x24 0xffffff8040200000" \
-        "kill_read_kernel_data 0x24 0xffffff8040200000" \
-        "kill_read_linear 0x24 0xffff000040000000" \
-        "kill_jump_kernel 0x20 0xffffff8040200000" \
-        "kill_null_read 0x24 0x0" \
-        "kill_below_stack 0x24 0x7fffff7ff8" \
-        "kill_write_own_text 0x24 0x200000" \
-        "kill_jump_stack 0x20 0x7fffffffb0" \
-        "kill_privileged 0x00 -" \
-        "kill_wfi 0x01 -" \
-        "kill_fp 0x07 -" \
-        "kill_bad_pc 0x22 0x200022" \
-        "kill_brk 0x3c -" \
-        "kill_svc_immediate 0x15 -"; do
-        read -r name class fault <<< "$spec"
+        "kill_write_kernel_text 0x24 0x000004f 0xffffff8040200000" \
+        "kill_read_kernel_data 0x24 0x000000f 0xffffff8040200000" \
+        "kill_read_linear 0x24 0x000000[c-f] 0xffff000040000000" \
+        "kill_jump_kernel 0x20 0x000000f 0xffffff8040200000" \
+        "kill_null_read 0x24 0x000000[4-7] 0x0" \
+        "kill_below_stack 0x24 0x000000[4-7] 0x7fffff7ff8" \
+        "kill_write_own_text 0x24 0x000004f 0x200000" \
+        "kill_jump_stack 0x20 0x000000f 0x7fffffffb0" \
+        "kill_privileged 0x00 0x0000000 -" \
+        "kill_wfi 0x01 0x1e00000 -" \
+        "kill_fp 0x07 0x1e00000 -" \
+        "kill_bad_pc 0x22 0x0000000 0x200022" \
+        "kill_brk 0x3c 0x0000000 -" \
+        "kill_svc_immediate 0x15 0x0000100 -"; do
+        read -r name class iss fault <<< "$spec"
         kill="$(grep -E "^process [0-9]+ \"$name\" killed: " <<< "$lines" || true)"
         [[ "$(wc -l <<< "$kill")" -eq 1 && -n "$kill" ]] || fail "'$name' was not killed exactly once"
         [[ "$kill" == *"(class $class, "* ]] || fail "'$name' was killed for another reason: $kill"
+        [[ "$kill" =~ \(class\ $class,\ iss\ $iss, ]] || fail "'$name' was killed with another syndrome than $iss: $kill"
         if [[ "$fault" != "-" ]]; then
             [[ "$kill" == *"fault address $fault,"* ]] || fail "'$name' faulted at another address than $fault: $kill"
         fi

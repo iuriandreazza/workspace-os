@@ -10,6 +10,16 @@ use core::arch::asm;
 use user_programs::{exit, write};
 
 const ROUNDS: u64 = 20_000;
+/// Kept in `TPIDR_EL0` all along: another program must never see it, and this one
+/// must always get it back.
+const THREAD_POINTER: u64 = 0xc0ff_ee00;
+
+fn thread_pointer() -> u64 {
+    let value: u64;
+    // SAFETY: reads a register EL0 owns; no memory is touched.
+    unsafe { asm!("mrs {}, tpidr_el0", out(reg) value, options(nomem, nostack, preserves_flags)) };
+    value
+}
 
 /// Loads a pattern into x1-x7, x9-x17 and x20-x28 and the flags, yields, and counts how
 /// many came back different.
@@ -121,8 +131,13 @@ fn round() -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     let mut wrong = 0;
+    // SAFETY: `TPIDR_EL0` is the program's own register; no memory is touched.
+    unsafe {
+        asm!("msr tpidr_el0, {}", in(reg) THREAD_POINTER, options(nomem, nostack, preserves_flags))
+    };
     for _ in 0..ROUNDS {
         wrong += round();
+        wrong += u64::from(thread_pointer() != THREAD_POINTER);
     }
     if wrong == 0 {
         write("context intact\n");

@@ -191,7 +191,7 @@ fn apply(scheduler: &mut Scheduler, switch: Switch, frame: &mut TrapFrame) {
     *frame = scheduler.frames[switch.to];
     CURRENT.store(switch.to, Ordering::Relaxed);
     // The lower half goes with the thread (ADR 0039).
-    crate::process::activate(switch.to);
+    crate::process::activate(switch.from, switch.to);
 }
 
 /// The tick was taken and ended: counts it against the running thread's slice

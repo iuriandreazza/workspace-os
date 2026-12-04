@@ -26,6 +26,8 @@ struct Process {
     /// The root of its lower half.
     root: u64,
     name: &'static str,
+    /// `TPIDR_EL0`, which EL0 writes freely and the exception frame does not hold.
+    thread_pointer: u64,
 }
 
 static PROCESSES: Exclusive<[Option<Process>; MAX_THREADS]> =
@@ -156,7 +158,13 @@ pub fn spawn(name: &'static str, image: &[u8]) -> Result<ThreadId, SpawnError> {
             return Err(SpawnError::Threads(error));
         }
     };
-    PROCESSES.with(|table| table[id.index] = Some(Process { root, name }));
+    PROCESSES.with(|table| {
+        table[id.index] = Some(Process {
+            root,
+            name,
+            thread_pointer: 0,
+        })
+    });
     STARTED.fetch_add(1, Ordering::Relaxed);
     threads::start_user(id, TrapFrame::new_user(entry, USER_END));
     Ok(id)
@@ -166,10 +174,19 @@ fn release(root: u64) -> usize {
     heap::with_frames(|frames| mmu::release_user_space(frames, root))
 }
 
-/// Points the lower half at the process of thread `index`, or at nothing for a
-/// kernel thread. Called by the scheduler's switch, with IRQs masked.
-pub fn activate(index: ThreadIndex) {
-    let root = PROCESSES.with(|table| table[index].as_ref().map(|process| process.root));
+/// Moves what EL0 owns outside the frame from thread `from` to thread `to`:
+/// points the lower half at the process of `to`, or at nothing for a kernel
+/// thread, and swaps `TPIDR_EL0`. Called by the scheduler's switch, with IRQs
+/// masked.
+pub fn activate(from: Option<ThreadIndex>, to: ThreadIndex) {
+    let root = PROCESSES.with(|table| {
+        if let Some(process) = from.and_then(|index| table[index].as_mut()) {
+            process.thread_pointer = arch::thread_pointer();
+        }
+        let incoming = table[to].as_ref();
+        arch::set_thread_pointer(incoming.map_or(0, |process| process.thread_pointer));
+        incoming.map(|process| process.root)
+    });
     mmu::switch_lower_half(root);
 }
 

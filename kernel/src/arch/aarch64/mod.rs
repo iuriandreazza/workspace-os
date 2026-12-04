@@ -313,12 +313,49 @@ pub fn init_user_registers() {
         asm!(
             "msr cpacr_el1, xzr",
             "msr cntkctl_el1, xzr",
+            "msr tpidrro_el0, xzr",
             "msr sctlr_el1, {sctlr}",
             "isb",
             sctlr = in(reg) sctlr,
             options(nostack)
         );
     }
+    if has_pmu() {
+        // SAFETY: the register exists where `has_pmu` says so; zero keeps EL0 away
+        // from the event counters and the cycle counter.
+        unsafe {
+            asm!(
+                "msr pmuserenr_el0, xzr",
+                options(nomem, nostack, preserves_flags)
+            )
+        };
+    }
+}
+
+/// `ID_AA64DFR0_EL1.PMUVer`: 0 is no PMU, 0xf an implementation-defined one that
+/// has no `PMUSERENR_EL0` to rely on.
+fn has_pmu() -> bool {
+    let debug_features: u64;
+    // SAFETY: reading an ID register has no side effects.
+    unsafe {
+        asm!("mrs {}, id_aa64dfr0_el1", out(reg) debug_features, options(nomem, nostack, preserves_flags))
+    };
+    !matches!((debug_features >> 8) & 0xf, 0 | 0xf)
+}
+
+/// `TPIDR_EL0`: EL0 writes it freely and the exception frame does not hold it, so
+/// the scheduler's switch moves it between processes (ADR 0039).
+pub fn thread_pointer() -> u64 {
+    let value: u64;
+    // SAFETY: reading `TPIDR_EL0` has no side effects.
+    unsafe { asm!("mrs {}, tpidr_el0", out(reg) value, options(nomem, nostack, preserves_flags)) };
+    value
+}
+
+pub fn set_thread_pointer(value: u64) {
+    // SAFETY: `TPIDR_EL0` is only read by EL0 and by the switch above; the kernel
+    // does not use it.
+    unsafe { asm!("msr tpidr_el0, {}", in(reg) value, options(nomem, nostack, preserves_flags)) };
 }
 
 /// Panics unless the registers `init_user_registers` set read back as set.
@@ -338,6 +375,17 @@ pub fn verify_user_registers() {
         cntkctl == 0,
         "user space: CNTKCTL_EL1 is {cntkctl:#x}: EL0 can reach the counter or a timer"
     );
+    if has_pmu() {
+        let pmuserenr: u64;
+        // SAFETY: reading `PMUSERENR_EL0` has no side effects.
+        unsafe {
+            asm!("mrs {}, pmuserenr_el0", out(reg) pmuserenr, options(nomem, nostack, preserves_flags))
+        };
+        assert!(
+            pmuserenr == 0,
+            "user space: PMUSERENR_EL0 is {pmuserenr:#x}: EL0 can reach the performance counters"
+        );
+    }
     assert!(
         sctlr & SCTLR_SA0 != 0 && sctlr & SCTLR_EL0_MUST_BE_CLEAR == 0,
         "user space: SCTLR_EL1 is {sctlr:#x}: EL0 can do more than ADR 0039 allows"

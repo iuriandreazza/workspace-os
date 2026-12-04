@@ -8,9 +8,6 @@ use core::sync::atomic::{AtomicBool, Ordering, compiler_fence};
 
 use crate::arch::IrqGuard;
 
-/// What ADR 0029 asked the items after it, and what was done, as the heap's lock
-/// needed it (the scheduler's state and the process table take the same):
-///
 /// What ADR 0029 asked of the items after it, and what was done:
 ///
 /// - K6, interrupts, and K7, threads: the masking above (`IrqGuard` saves and

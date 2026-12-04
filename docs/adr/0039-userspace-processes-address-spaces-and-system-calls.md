@@ -275,6 +275,23 @@ comes from EL0, where the kernel holds nothing).
 - **`CNTKCTL_EL1` is written to `0`**: EL0 cannot read the counter or the
   timer, and cannot configure the event stream. Time for a user program is a
   system call, later.
+- **`PMUSERENR_EL0` is written to `0`** where `ID_AA64DFR0_EL1.PMUVer` says
+  there is a PMU, and read back by `verify`: EL0 cannot read the event or
+  cycle counters.
+- **`TPIDR_EL0` is part of a process's state, `TPIDRRO_EL0` is zero.** EL0
+  writes `TPIDR_EL0` freely and the exception frame does not hold it, so the
+  scheduler's switch saves it in the outgoing process and loads the incoming
+  one's (zero for a new process and for a kernel thread). Without that it would
+  be a channel between processes. The boot test has one program that keeps a
+  value in it across ticks and yields, and another that fails if it ever sees
+  that value.
+- **Program text is cleaned to the point of unification** (`dc cvau` over each
+  page the kernel writes, then `ic ialluis`) before the process runs, as the
+  architecture needs where `CTR_EL0.IDC` is clear; QEMU's TCG has no caches, so
+  no boot shows it.
+- **A refused image leaves nothing behind**: the boot test loads an image that
+  is not an ELF and one that needs more page tables than a program may have,
+  and checks that no frame, no process and no thread was left.
 - **`SCTLR_EL1`** gets the EL0-related bits set explicitly: `SA0` set (stack
   alignment checked at EL0), `E0E` clear (little endian), and `UCT`, `UCI`,
   `DZE`, `UMA`, `nTWI`, `nTWE` clear (reading `CTR_EL0`, cache maintenance,

@@ -9,7 +9,7 @@ use core::fmt::Write;
 use kernelvm::PAGE_SIZE;
 use sched::ThreadId;
 
-use super::{PROCESSES, counters, finished, init, spawn};
+use super::{PROCESSES, SpawnError, counters, finished, init, spawn};
 use crate::arch::{self, mmu};
 use crate::interrupts;
 use crate::log::klog;
@@ -104,6 +104,66 @@ fn free_frames() -> usize {
     heap::with_frames(|frames| frames.free_frames())
 }
 
+/// An image whose eight segments each sit in a gigabyte of their own: with its
+/// stack they need more page tables than a program may have, so loading fails
+/// half way, after pages and tables were taken.
+fn scattered_image() -> [u8; 64 + 56 * 8] {
+    const SEGMENTS: usize = 8;
+    let mut file = [0u8; 64 + 56 * SEGMENTS];
+    file[..4].copy_from_slice(b"\x7fELF");
+    file[4] = 2;
+    file[5] = 1;
+    file[6] = 1;
+    file[16..18].copy_from_slice(&2u16.to_le_bytes());
+    file[18..20].copy_from_slice(&183u16.to_le_bytes());
+    file[24..32].copy_from_slice(&(1u64 << 30).to_le_bytes());
+    file[32..40].copy_from_slice(&64u64.to_le_bytes());
+    file[54..56].copy_from_slice(&56u16.to_le_bytes());
+    file[56..58].copy_from_slice(&(SEGMENTS as u16).to_le_bytes());
+    for index in 0..SEGMENTS {
+        let at = 64 + 56 * index;
+        let address = (index as u64 + 1) << 30;
+        file[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        // Readable and executable, so the entry point is in an executable segment.
+        file[at + 4..at + 8].copy_from_slice(&5u32.to_le_bytes());
+        file[at + 16..at + 24].copy_from_slice(&address.to_le_bytes());
+        file[at + 24..at + 32].copy_from_slice(&address.to_le_bytes());
+        file[at + 40..at + 48].copy_from_slice(&0x1000u64.to_le_bytes());
+    }
+    file
+}
+
+/// Images the kernel must refuse: nothing is left behind, no frame and no thread.
+fn refused_images(mut out: impl Write) {
+    let frames_before = free_frames();
+    let started = counters().started;
+    assert!(
+        matches!(spawn("empty", &[]), Err(SpawnError::Image(_))),
+        "user space: an empty image was not refused as an image"
+    );
+    let image = scattered_image();
+    let refusal = spawn("scattered", &image);
+    assert!(
+        matches!(refusal, Err(SpawnError::Memory(_))),
+        "user space: an image that needs too many page tables was not refused for memory: {refusal:?}"
+    );
+    assert!(
+        free_frames() == frames_before && counters().started == started,
+        "user space: a refused image left {} frames and {} processes behind",
+        frames_before - free_frames(),
+        counters().started - started
+    );
+    assert!(
+        mmu::lower_half_is_idle(),
+        "user space: the lower half is not idle after a refused image"
+    );
+    klog!(
+        Ok,
+        out,
+        "user space: 2 images refused, one that is not an ELF and one that needs more page tables than a program may have, and nothing was left behind"
+    );
+}
+
 pub fn selftest(mut out: impl Write) {
     assert!(
         !arch::timer::is_running(),
@@ -148,6 +208,8 @@ pub fn selftest(mut out: impl Write) {
         "user space: {} illegal programs killed one by one, each reported, the kernel and the next program went on",
         KILLERS.len()
     );
+
+    refused_images(&mut out);
 
     // Under the tick: a program that never calls the kernel, and one that checks
     // its registers across the calls it makes and the ticks that arrive.

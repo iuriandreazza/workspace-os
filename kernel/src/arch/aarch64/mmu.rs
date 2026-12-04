@@ -187,6 +187,23 @@ fn clean_and_invalidate(address: u64) {
     unsafe { asm!("dc civac, {}", in(reg) address, options(nostack, preserves_flags)) };
 }
 
+/// Cleans the data cache over `length` bytes at `address` to the point of
+/// unification, so that instruction fetch, which reads from there, sees what was
+/// written (needed where `CTR_EL0.IDC` is clear; QEMU's TCG has no caches).
+fn clean_to_unification(address: usize, length: usize) {
+    let line = data_cache_line_size();
+    let end = address + length;
+    let mut at = address & !(line - 1);
+    while at < end {
+        // SAFETY: cache maintenance by address changes no data; `at` is inside the
+        // page the caller just wrote, which the linear map covers.
+        unsafe { asm!("dc cvau, {}", in(reg) at, options(nostack, preserves_flags)) };
+        at += line;
+    }
+    // SAFETY: a barrier that orders the cleans before what follows.
+    unsafe { asm!("dsb ish", options(nostack, preserves_flags)) };
+}
+
 /// The smallest data cache line, in bytes: `CTR_EL0.DminLine` is its log2 in
 /// words.
 fn data_cache_line_size() -> usize {
@@ -886,6 +903,7 @@ impl<'a, 'f> UserBuilder<'a, 'f> {
             core::ptr::write_bytes(page, 0, kernelvm::PAGE_SIZE as usize);
             core::ptr::copy_nonoverlapping(contents.as_ptr(), page, contents.len());
         }
+        clean_to_unification(pointer_to(frame), kernelvm::PAGE_SIZE as usize);
         let mapped = Mapper::resume(&mut self.tables, self.types, self.root).map_user_page(
             at,
             frame,
