@@ -22,6 +22,7 @@ use crate::speech::{
     transcript_line, voice,
 };
 use crate::speech_http::{PiperClient, WhisperClient, require_loopback};
+use crate::testing::NOTHING_LISTENING;
 
 const SOUL: &str = "format: 1\npreset: warm-didactic\nlanguages: en, pt-BR\n";
 
@@ -716,13 +717,9 @@ fn a_voice_missing_on_the_real_adapter_is_refused_before_anything_is_synthesised
     assert_eq!(server.requests.lock().unwrap().len(), 1);
 }
 
-/// Nothing listens on port 1 of the loopback interface (a port bound and then
-/// dropped could be taken by another test before the connection).
-const NOTHING: &str = "127.0.0.1:1";
-
 #[test]
 fn nothing_listening_is_an_error_at_once_for_both_servers() {
-    let whisper = WhisperClient::new(NOTHING).unwrap();
+    let whisper = WhisperClient::new(NOTHING_LISTENING).unwrap();
     assert!(
         whisper
             .transcribe(&wav("a"), None)
@@ -730,7 +727,7 @@ fn nothing_listening_is_an_error_at_once_for_both_servers() {
             .contains("cannot connect")
     );
     assert!(whisper.ping().unwrap_err().contains("does not answer"));
-    let piper = PiperClient::new(NOTHING).unwrap();
+    let piper = PiperClient::new(NOTHING_LISTENING).unwrap();
     assert!(piper.voices().unwrap_err().contains("cannot connect"));
     assert!(
         piper

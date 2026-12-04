@@ -227,6 +227,35 @@ fn events(run: &Run, name: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The listing prints when each file was created, to the minute (`2026-12-04 10:59`).
+/// Every session builds its own home, so two sessions that straddle a minute print
+/// different times for the same file; the times are masked and nothing else.
+fn untimed(text: &str) -> String {
+    const SHAPE: &[u8] = b"dddd-dd-dd dd:dd";
+    let bytes = text.as_bytes();
+    let mut masked = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let is_time = bytes.len() - at >= SHAPE.len()
+            && SHAPE
+                .iter()
+                .zip(&bytes[at..])
+                .all(|(shape, byte)| match shape {
+                    b'd' => byte.is_ascii_digit(),
+                    other => other == byte,
+                });
+        if is_time {
+            masked.push_str("<time>");
+            at += SHAPE.len();
+        } else {
+            let width = text[at..].chars().next().map_or(1, char::len_utf8);
+            masked.push_str(&text[at..at + width]);
+            at += width;
+        }
+    }
+    masked
+}
+
 /// The lines of a session that are not the model's.
 fn without_reply(stdout: &str) -> String {
     stdout
@@ -253,7 +282,10 @@ fn the_reply_comes_after_the_result_marked_and_the_rest_is_byte_for_byte_the_out
     );
     let result_at = spoken.stdout.find("s1 ").unwrap();
     assert!(spoken.stdout.find("  » ").unwrap() > result_at);
-    assert_eq!(without_reply(&spoken.stdout), plain.stdout);
+    assert_eq!(
+        untimed(&without_reply(&spoken.stdout)),
+        untimed(&plain.stdout)
+    );
     let reply = &events(&spoken, "reply")[0];
     assert_eq!(reply["by"], "model");
     assert_eq!(reply["decided"], false);
@@ -268,7 +300,7 @@ fn a_server_error_on_the_reply_leaves_exactly_the_output_of_a_session_without_re
     let plain = session(&server, "plain", &["--no-reply"], None);
     server.says(Reply::ServerError);
     let failed = session(&server, "failed", &[], None);
-    assert_eq!(failed.stdout, plain.stdout);
+    assert_eq!(untimed(&failed.stdout), untimed(&plain.stdout));
     assert_eq!(failed.stderr, plain.stderr);
     assert_eq!(events(&failed, "reply_failed").len(), 1);
     assert!(events(&failed, "reply").is_empty());
@@ -420,7 +452,10 @@ fn the_soul_and_the_personality_files_shape_the_prompt_and_change_nothing_else()
     ] {
         assert!(prompt.contains(wanted), "{wanted}: {prompt}");
     }
-    assert_eq!(without_reply(&plain.stdout), without_reply(&shaped.stdout));
+    assert_eq!(
+        untimed(&without_reply(&plain.stdout)),
+        untimed(&without_reply(&shaped.stdout))
+    );
     assert_eq!(events(&shaped, "personality")[0]["source"], "file");
     assert_eq!(events(&shaped, "personality")[0]["nickname"], "Dex");
     // The SOUL's event records the SOUL, not what the personality added.
@@ -494,4 +529,13 @@ fn a_personality_the_person_names_that_contradicts_the_soul_stops_the_shell() {
         stderr.contains("language: fr is not among the SOUL's languages en, pt-BR"),
         "{stderr}"
     );
+}
+
+#[test]
+fn only_the_creation_times_are_masked_when_listings_are_compared() {
+    assert_eq!(
+        untimed("a 2026-12-04 10:59 b 12:30 2026-12-04 c"),
+        "a <time> b 12:30 2026-12-04 c"
+    );
+    assert_ne!(untimed("x 2026-12-04 10:59"), untimed("y 2026-12-04 10:59"));
 }
