@@ -266,7 +266,7 @@ decision on Secure Boot (off, or an enrolment procedure in
   (`[summary]`). Whether OFL text may be embedded in a GPL-2.0-only kernel
   image was **not verified** (the FSF list was unreadable). Options: Unifont
   under GPL-2.0, OFL font with the owner's licence review (ADR 0005 already
-  asks for one for model weights), or a font drawn for the project.
+  asks for one for model weights), or a font drawn for the project. **The owner chose Punk Mono** (Fontesk page `[summary]`: designed by AnzenKodo and Belleve Invis, "a custom build of Iosevka", so a vector font by `[inference]`) and stated that it is OFL. The Fontesk page gives only the label "Free for commercial use" and sends the reader to the licence file in the zip, which was not downloaded or read. A vector font needs a rasterisation step into a bitmap atlas (at build time, or a committed atlas) before the kernel can copy pixels.
 - Write-combining for the framebuffer needs a PAT entry set to WC; with the
   power-up PAT there is no WC encoding (Intel SDM Vol 3A, `[raw]`;
   `[inference]` for the consequence). A kernel can also leave the buffer
@@ -814,7 +814,8 @@ an x86_64 image changes the file name and the contents.
 | ACPICA headers | `BSD-3-Clause OR GPL-2.0-only` | usable under GPL-2.0-only |
 | Linux (reference code) | `GPL-2.0-only` | same licence; repository rules still say cite, do not copy |
 | iPXE `acpipwr.c` | GPL-2.0-or-later (or UBDL) | a reference for the `_S5_` scan |
-| Terminus font | SIL OFL 1.1 | **undecided**, see 3.2 |
+| Terminus font | SIL OFL 1.1 | not chosen |
+| Punk Mono (the owner's choice) | stated by the owner to be OFL, label "Free for commercial use" on Fontesk; licence file not read | **pending**: read the zip's licence file, owner's review, see 3.2 |
 | GNU Unifont | GPL-2.0-or-later with font exception; also OFL 1.1 since 13.0.04 | usable under GPL-2.0 |
 | Microsoft UEFI CA | policy, not a licence: excludes GPLv3 | a Microsoft signature is out of reach for other reasons (2.2) |
 

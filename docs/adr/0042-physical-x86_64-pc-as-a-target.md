@@ -191,7 +191,7 @@ below stops after H6 and H12 and H7 to H13 move after K10.
 
 **What the owner decides when accepting:** (1) the option; (2) that the one
 sentence of ADR 0004 is replaced; (3) Secure Boot off for M1 (later an
-enrolled key, which is an H item if wanted); (4) the font and its licence;
+enrolled key, which is an H item if wanted); (4) the font and its licence (the owner chose Punk Mono, an Iosevka build, stated to be OFL; see "Not decided here");
 (5) the reference machine and its data (research section 10); (6) whether
 "installed" for M1 may mean copied to a stick or an ESP by hand; (7) whether
 K9 may wait for H7 to H11 or the two interleave.
@@ -283,7 +283,7 @@ These belong to the item named, so that this ADR reopens nothing:
 |---|---|
 | The x86_64 entry registers, page-table rules, `BootInfo` 1.1 fields, the load address and the code model | H3 |
 | Own ACPI reader or the `acpi` crate under MIT; power-off by an AML scan or an interpreter | H3 (reader), a later ADR (power-off) |
-| Which font, under which licence (Terminus is OFL 1.1, whose compatibility with GPL-2.0-only was not verified; Unifont is GPL-2.0-or-later, usable under GPL-2.0) | the owner, before H6 |
+| The font: the owner chose Punk Mono (Fontesk, designed by AnzenKodo and Belleve Invis, a custom build of Iosevka, a vector font) and stated that it is OFL. The licence file of the download was not read, and the compatibility of OFL with GPL-2.0-only was not verified. H6 must read the licence file, vendor it next to the font, and run the owner's licence review (ADR 0005); the vector font is rasterised to a bitmap atlas at build time or the atlas is committed. Fallback if the review fails: Unifont under GPL-2.0 | H6 |
 | x2APIC against xAPIC, TSC-deadline against periodic, the calibration reference | H3 and H10 |
 | NVMe against AHCI, PS/2 against xHCI, a serial console at all | H2's answers, then H15 and H16 |
 | The on-disk filesystem format | H17 |
