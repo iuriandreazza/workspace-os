@@ -156,8 +156,10 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   from `handle_sync_exception` and `handle_irq_exception`. The kernel's `svc
   #0x100` and `#0x101` are therefore taken only at EL1, and an EL0 `svc` with
   any immediate is never read as a yield or exit.
-- `SPSR_EL1.M[4:0]` is also checked (`0` is AArch64 EL0t) so that a frame the
-  kernel is about to `eret` into is known to be a user frame: the
+- `SPSR_EL1.M[4:0]` is also checked (`0` is AArch64 EL0t) when a program is
+  first started (an assert in `threads::start_user`), so that its first frame is
+  known to be a user frame; later switches do not re-check it, since nothing
+  can alter a saved frame. The
   synthesised frame of a process has `SPSR = EL0t` with only IRQs unmasked
   (debug, SError and FIQ masked in PSTATE, as for kernel threads: ADR 0037; at
   EL0 that masks nothing, see the limits); PAN and the
@@ -191,10 +193,10 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   | `x8` | Name | Arguments | Does |
   |---|---|---|---|
   | 0 | `exit` | `x0` = status | ends the process; the kernel reports the status |
-  | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, as one `klog!` line (IRQs masked for the whole write, ADR 0037; newlines in the text print as `?`), and returns the length |
+  | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, as one `klog!` line (IRQs masked for the whole write, ADR 0037; one trailing newline is dropped and any other prints as `?`), and returns the length it was given |
   | 2 | `yield` | none | gives the core to the next ready thread and returns 0; added while implementing, so that a program can show that its registers survive a switch it asks for (the `context` test) |
 
-  The console line is `name[pid]: text`, one line per call (newlines print as `?`), with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
+  The console line is `name[pid]: text`, one line per call (one trailing newline is dropped, any other prints as `?`), with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
 
   No file descriptors: ADR 0014 says resources are path-free, and K9 gives
   processes capabilities, not integers. `write` is the console because the
