@@ -103,7 +103,7 @@ threads in one process, and processes that block, are K9 and later.
   them: the kernel never executes user memory. A segment that asks for write and
   execute is refused by the loader (W^X holds for users, and `WXN` says it
   again). Entries are `nG`, Normal, inner shareable, access flag set.
-- **No ASID in K8.** `TCR_EL1.A1 = 0` and the ASID in `TTBR0_EL1` is always 0;
+- **No ASID in K8.** `TCR_EL1.A1` is left as boot wrote it (0; the mask does not touch it, and no flush depends on it) and the ASID in `TTBR0_EL1` is always 0;
   every change of `TTBR0_EL1` is followed by `tlbi vmalle1`, `dsb ish`, `isb`.
   Correct by construction (nothing stale can survive a switch), costs a full
   TLB flush per process switch, and keeps a missing-`tlbi` bug out of reach of
@@ -127,9 +127,9 @@ threads in one process, and processes that block, are K9 and later.
   `Policy` do not see it, and `threads` and `process` know each other.
   This **amends ADR 0033's "no virtual address below the upper half translates"**:
   it holds while a kernel thread runs, not while a process does, and
-  `mmu::verify`'s lower-half checks (EPD0 set, probes that fault) become "the
-  root in `TTBR0_EL1` is the empty one and the probes fault" run before the
-  first process starts; once the boot test has ended every process,
+  `mmu::verify`'s lower-half checks (EPD0 set, probes that fault) stay as they
+  are and run once at boot, before the first process starts (`process::init`
+  clears `EPD0`, so `verify` must not run again); once the boot test has ended every process,
   `lower_half_is_idle` checks the idle state again (empty root, every entry
   zero, the shape of the user half), without translation probes.
   The audit gains the check that no leaf of the upper half has `AP[1]` set or
@@ -183,7 +183,7 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   | Value | Name | Meaning |
   |---|---|---|
   | `-1` | `UNKNOWN_CALL` | `x8` is not a call |
-  | `-2` | `BAD_POINTER` | a buffer is not entirely inside the caller's user range, mapped, and user-accessible (and writable, for an output) |
+  | `-2` | `BAD_POINTER` | a buffer is not entirely inside the caller's user range, mapped, and user-accessible (and writable, for an output); a zero-length buffer is never checked and returns 0 |
   | `-3` | `TOO_LONG` | a length above the call's limit |
 
 - **Calls in K8, the minimum for the criterion:**
@@ -301,7 +301,7 @@ comes from EL0, where the kernel holds nothing).
 - **A refused image leaves nothing behind**: the boot test loads an image that
   is not an ELF and one that needs more page tables than a program may have,
   and checks that no frame, no process and no thread was left.
-- **`SCXTNUM_EL0` and `TPIDR2_EL0`**: where `ID_AA64PFR0_EL1.CSV2` is 2 or more,
+- **`SCXTNUM_EL0` and `TPIDR2_EL0`**: where `ID_AA64PFR0_EL1.CSV2` is 2 or more (or 1 with `CSV2_frac` 2),
   `SCTLR_EL1.TSCXT` is set so that EL0 traps on `SCXTNUM_EL0`; where
   `ID_AA64PFR1_EL1.SME` is not 0, `EnTP2` is cleared so that EL0 traps on
   `TPIDR2_EL0`. No process state holds either, so neither may be reachable.
