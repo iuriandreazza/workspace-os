@@ -297,7 +297,11 @@ pub fn memory_attributes(address: usize) -> Option<u8> {
 /// run cache maintenance and `dc zva`, `UMA` lets EL0 change DAIF, and `nTWI`
 /// and `nTWE` clear make `wfi` and `wfe` at EL0 trap.
 const SCTLR_SA0: u64 = 1 << 4;
-/// Where `ID_AA64PFR0_EL1.CSV2` is 2 or more: `SCXTNUM_EL0` exists, and with this
+/// `MDSCR_EL1.TDCC`: with it set EL0 traps on the debug communications channel
+/// (`DBGDTR_EL0`), a register no process state holds and one process could use to
+/// hand a value to another.
+const MDSCR_TDCC: u64 = 1 << 12;
+/// Where `SCXTNUM_EL0` exists (`ID_AA64PFR0_EL1.CSV2` 2 or more, or 1 with `CSV2_frac` 2), with this
 /// bit set EL0 traps on it, so it cannot carry a value between processes.
 const SCTLR_TSCXT: u64 = 1 << 20;
 /// Where `ID_AA64PFR1_EL1.SME` is not 0: with this bit clear EL0 traps on
@@ -321,8 +325,13 @@ pub fn init_user_registers() {
             "msr cntkctl_el1, xzr",
             "msr tpidrro_el0, xzr",
             "msr sctlr_el1, {sctlr}",
+            "mrs {scratch}, mdscr_el1",
+            "orr {scratch}, {scratch}, {tdcc}",
+            "msr mdscr_el1, {scratch}",
             "isb",
             sctlr = in(reg) sctlr,
+            scratch = out(reg) _,
+            tdcc = const MDSCR_TDCC,
             options(nostack)
         );
     }
@@ -341,7 +350,9 @@ pub fn init_user_registers() {
 /// What `SCTLR_EL1` holds once EL0 is locked down, from `current`.
 fn user_sctlr(current: u64) -> u64 {
     let mut sctlr = (current | SCTLR_SA0) & !SCTLR_EL0_MUST_BE_CLEAR;
-    if id_field(IdRegister::Pfr0, 56) >= 2 {
+    // FEAT_CSV2_2, or FEAT_CSV2_1p2 (CSV2 is 1 and CSV2_frac is 2).
+    let csv2 = id_field(IdRegister::Pfr0, 56);
+    if csv2 >= 2 || (csv2 == 1 && id_field(IdRegister::Pfr1, 32) == 2) {
         sctlr |= SCTLR_TSCXT;
     }
     if id_field(IdRegister::Pfr1, 24) != 0 {
@@ -426,6 +437,13 @@ pub fn verify_user_registers() {
             "user space: PMUSERENR_EL0 is {pmuserenr:#x}: EL0 can reach the performance counters"
         );
     }
+    let mdscr: u64;
+    // SAFETY: reading `MDSCR_EL1` has no side effects.
+    unsafe { asm!("mrs {}, mdscr_el1", out(reg) mdscr, options(nomem, nostack, preserves_flags)) };
+    assert!(
+        mdscr & MDSCR_TDCC != 0,
+        "user space: MDSCR_EL1 is {mdscr:#x}: EL0 can reach the debug communications channel"
+    );
     assert!(
         user_sctlr(sctlr) == sctlr,
         "user space: SCTLR_EL1 is {sctlr:#x}, not {:#x}: EL0 can reach SCXTNUM_EL0 or TPIDR2_EL0",

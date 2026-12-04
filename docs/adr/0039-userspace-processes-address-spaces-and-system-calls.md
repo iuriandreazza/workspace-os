@@ -152,7 +152,8 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
 - `SPSR_EL1.M[4]` is also checked (`0` is AArch64 EL0t) so that a frame the
   kernel is about to `eret` into is known to be a user frame: the
   synthesised frame of a process has `SPSR = EL0t` with only IRQs unmasked
-  (debug, SError and FIQ masked, as for kernel threads: ADR 0037); PAN and the
+  (debug, SError and FIQ masked in PSTATE, as for kernel threads: ADR 0037; at
+  EL0 that masks nothing, see the limits); PAN and the
   other PSTATE bits clear.
 - **The IRQ from EL0** takes the tick like any other (`interrupts::handle_irq`
   is shared) and may switch frames: a spinning user program is preempted, which
@@ -183,7 +184,7 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   | `x8` | Name | Arguments | Does |
   |---|---|---|---|
   | 0 | `exit` | `x0` = status | ends the process; the kernel reports the status |
-  | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, in one piece (as one `klog!` line is, ADR 0037: IRQs masked for the whole write), and returns the length |
+  | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, one `klog!` line per line of text (each is written with IRQs masked, ADR 0037), and returns the length |
   | 2 | `yield` | none | gives the core to the next ready thread and returns 0; added while implementing, so that a program can show that its registers survive a switch it asks for (the `context` test) |
 
   The console line is `name[pid]: text`, one line per newline of the text, with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
@@ -304,9 +305,12 @@ comes from EL0, where the kernel holds nothing).
   These were never set before, so the defaults the kernel would have inherited
   after a drop from EL2 or EL3 are unknown, and the firmware path's are the
   firmware's (ADR 0026's reasoning for `TCR2_EL1`).
-- **Nothing else is EL0-visible**: the debug registers are masked in the
-  synthesised frame; `MDSCR_EL1.TDCC` and friends are left at the kernel's
-  assumption that no debugger is attached.
+- **`MDSCR_EL1.TDCC` is set**, so EL0 traps on `DBGDTR_EL0` and the other
+  registers of the debug communications channel; `verify` asserts it.
+- **Nothing else is EL0-visible** that the kernel knows of: debug exceptions
+  are masked in the synthesised frame (see the limits for what PSTATE does not
+  mask at EL0). `AMUSERENR_EL0` and the `SCTLR_EL1` bits of FEAT_LS64 are not
+  handled: no CPU the gate or the project's boards use has them.
 
 ### Memory a user program can read
 
@@ -393,7 +397,7 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
    (`msr daifset`, `mrs` of an EL1 register), `wfi`, an FP instruction, a
-   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, and `dc civac` (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
+   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac` and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
    each reason.
 4. **Syscalls that are refused do not kill**: an unknown number returns `-1`; a
    `write` with a bad pointer (null, kernel address, a range that wraps, a
@@ -403,14 +407,17 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    process spins until a baton in its own memory changes while a second prints
    and hands it over: the first can only proceed if the tick took it off the
    core from EL0 (counted: tick-driven switches from EL0 at least two).
-6. **The frame across EL0**: a user program that fills `x0`-`x30`, the flags and
-   `SP_EL0` with a pattern, takes a syscall and an IRQ (preemption), and checks that
-   every register came back; as ADR 0037's `context_selftest` does for EL1.
+6. **The frame across EL0**: a user program that fills `x1`-`x7`, `x9`-`x17`,
+   `x20`-`x28`, the flags and `TPIDR_EL0` with a pattern (the compiler keeps `x0`,
+   `x8`, `x18`, `x19` and `x29` for itself), takes a syscall and the ticks, and
+   checks that every one came back. `x18`, `x19`, `x29` and `SP_EL0` go through the
+   same save and restore as the others, and ADR 0037's `context_selftest` covers
+   them at EL1.
 7. **The state after a death**: after the last killer, the frame allocator's
    count of free frames equals the count before the boot test started
-   (teardown frees what spawn took, including tables); the thread table has no
-   `Reserved` entries; `mmu::verify` passes again (lower half empty, upper half
-   has no user-accessible leaf).
+   (teardown frees what spawn took, including tables), and `lower_half_is_idle`
+   holds again: the empty root in `TTBR0_EL1` with no entry, the walks on, the
+   shape of the user half.
 8. **Host tests**: the loader (every refusal: segment outside the user range,
    write and execute, overlap, entry outside text, a file shorter than its
    segment), `kernelvm`'s user mappings and walk, the pointer check (wrap,
@@ -477,9 +484,10 @@ The existing boots stay unchanged except for the lines this ADR adds.
   the boot's hardware raises these; a kernel that meets such hardware gives them
   handlers (K10 and the interrupt work). The same holds for a debug exception
   from a breakpoint the firmware left armed, which kills the program instead.
-- **`PMUSERENR_EL0` is written where a PMU exists**, which assumes that
-  `MDCR_EL3.TPM` does not trap it to a monitor that has no handler: the EL2 path
-  sets `MDCR_EL2`, the EL3 path does not touch `MDCR_EL3`. Not met on QEMU.
+- **`PMUSERENR_EL0` and `MDSCR_EL1` are written**, which assumes that
+  `MDCR_EL3` (`TPM`, `TDA`) does not trap them to a monitor that has no handler:
+  the EL2 path sets `MDCR_EL2`, the EL3 path does not touch `MDCR_EL3`. Not met
+  on QEMU.
 - **QEMU TCG does not model the `SP` alignment check** (`SCTLR_EL1.SA0`): the kernel sets it and verifies the register, but no boot can show a misaligned `SP` killing a program, so the gate's killer for alignment is a misaligned `PC`.
 - **No FP/SIMD for user programs** and no per-process FP state.
 - **No PAN, no UAO, no BTI, no pointer authentication** for user or kernel;
@@ -491,7 +499,7 @@ The existing boots stay unchanged except for the lines this ADR adds.
 - **A process cannot be killed from outside** in K8 (no `kill`, no
   supervisor): only its own faults and its own exit end it. K9's capabilities
   decide who may.
-- **A write to the console masks IRQs for the whole call** (up to 256 bytes,
+- **A write to the console masks IRQs for each of its lines** (up to 256 bytes,
   up to about 22 ms at 115200 baud on a real UART): the same trade as ADR 0037's
   `klog!` lines, with the same answer (K10).
 - Programs come from the kernel image only.

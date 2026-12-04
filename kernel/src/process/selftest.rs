@@ -37,7 +37,7 @@ const CONTEXT: (&str, &[u8]) = program!("context");
 
 /// One program per illegal act. Each must end in a report and none may reach the
 /// line that says it survived.
-const KILLERS: [(&str, &[u8]); 18] = [
+const KILLERS: [(&str, &[u8]); 19] = [
     program!("kill_write_kernel_text"),
     program!("kill_read_kernel_data"),
     program!("kill_read_linear"),
@@ -56,6 +56,7 @@ const KILLERS: [(&str, &[u8]); 18] = [
     program!("kill_counter"),
     program!("kill_ctr"),
     program!("kill_cache_maintenance"),
+    program!("kill_dcc"),
 ];
 
 /// Where `spinner` keeps the byte it waits on: the first page of its data, which
