@@ -1,15 +1,20 @@
 //! Every register, the flags and `SP` keep their values across system calls and
 //! across the tick (ADR 0039): it loads a pattern, yields, checks, and repeats,
-//! so a tick that arrives anywhere in the loop has to give everything back.
+//! so a tick that arrives anywhere in the loop has to give everything back. It
+//! goes on until the kernel has seen the tick take it off the core.
 
 #![no_std]
 #![no_main]
 
 use core::arch::asm;
+use core::ptr::{addr_of, read_volatile};
 
 use user_programs::{exit, write};
 
-const ROUNDS: u64 = 20_000;
+/// The kernel writes a one here, at the address the linker gave it, once the tick has
+/// taken this program off the core as often as the test wants.
+#[unsafe(no_mangle)]
+pub static mut RELEASE: u8 = 0;
 /// Kept in `TPIDR_EL0` all along: another program must never see it, and this one
 /// must always get it back.
 const THREAD_POINTER: u64 = 0xc0ff_ee00;
@@ -135,7 +140,8 @@ pub extern "C" fn _start() -> ! {
     unsafe {
         asm!("msr tpidr_el0, {}", in(reg) THREAD_POINTER, options(nomem, nostack, preserves_flags))
     };
-    for _ in 0..ROUNDS {
+    // SAFETY: `RELEASE` is this program's own; the kernel is what changes it.
+    while unsafe { read_volatile(addr_of!(RELEASE)) } == 0 {
         wrong += round();
         wrong += u64::from(thread_pointer() != THREAD_POINTER);
     }

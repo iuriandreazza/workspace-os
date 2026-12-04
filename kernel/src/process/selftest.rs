@@ -9,7 +9,7 @@ use core::fmt::Write;
 use kernelvm::PAGE_SIZE;
 use sched::ThreadId;
 
-use super::{PROCESSES, SpawnError, counters, finished, init, spawn};
+use super::{PROCESSES, SpawnError, counters, finished, init, preemptions_of, spawn};
 use crate::arch::{self, mmu};
 use crate::interrupts;
 use crate::log::klog;
@@ -70,6 +70,8 @@ const KILLERS: [(&str, &[u8]); 21] = [
 /// the linker script puts after the code page and the constants page. If it were
 /// wrong the program would never be released and the phase would time out.
 const SPINNER_RELEASE: u64 = 0x20_2000;
+/// The same for `context`: the first page of its data.
+const CONTEXT_RELEASE: u64 = 0x20_2000;
 /// How long a phase may take before it is a hang, in seconds of the counter.
 const PHASE_LIMIT_SECONDS: u64 = 10;
 /// Preemptions of a program at EL0 the test waits to see before it releases it.
@@ -237,8 +239,18 @@ pub fn selftest(mut out: impl Write) {
         counters().preempted_at_el0 - started >= PREEMPTIONS_WANTED
     });
     poke(spinner, SPINNER_RELEASE, 1);
-    wait_until("the two programs", || {
-        finished(spinner) && finished(context)
+    wait_until("the program that waits for the kernel", || {
+        finished(spinner)
+    });
+    // The program that checks its registers goes on until a tick has taken it off
+    // the core in the middle of its loop, as often as the test wants.
+    wait_until(
+        "the tick taking the program that checks its registers off the core",
+        || preemptions_of(context) >= PREEMPTIONS_WANTED,
+    );
+    poke(context, CONTEXT_RELEASE, 1);
+    wait_until("the program that checks its registers", || {
+        finished(context)
     });
     interrupts::stop();
     // Both are gone: a program that starts now has none of their `TPIDR_EL0`.

@@ -29,6 +29,8 @@ struct Process {
     name: &'static str,
     /// `TPIDR_EL0`, which EL0 writes freely and the exception frame does not hold.
     thread_pointer: u64,
+    /// Times a tick took this process off the core while it ran at EL0.
+    preemptions: u64,
 }
 
 static PROCESSES: Exclusive<[Option<Process>; MAX_THREADS]> =
@@ -63,12 +65,16 @@ pub fn counters() -> Counters {
 /// Sets what EL0 may do and gives the lower half its shape. Once, before the
 /// first process (`spawn` does it on first use); the boot test checks the result.
 pub fn init() {
-    if INITIALISED.swap(true, Ordering::Relaxed) {
+    // Masked for the whole of it: a tick must not run a second `spawn` in the
+    // middle, and `INITIALISED` says it is done, not that it started.
+    let _masked = arch::IrqGuard::new();
+    if INITIALISED.load(Ordering::Relaxed) {
         return;
     }
     arch::init_user_registers();
     mmu::enable_user_half();
     arch::verify_user_registers();
+    INITIALISED.store(true, Ordering::Relaxed);
 }
 
 #[derive(Debug)]
@@ -171,6 +177,7 @@ pub fn spawn(name: &'static str, image: &[u8]) -> Result<ThreadId, SpawnError> {
             root,
             name,
             thread_pointer: 0,
+            preemptions: 0,
         })
     });
     STARTED.fetch_add(1, Ordering::Relaxed);
@@ -259,7 +266,21 @@ pub fn kill_current(frame: &mut TrapFrame, reason: fmt::Arguments) {
     end_current(frame, process);
 }
 
-/// A tick took the running program off the core.
-pub fn count_preemption_at_el0() {
+/// A tick took the program of thread `from` off the core.
+pub fn count_preemption_at_el0(from: ThreadIndex) {
     PREEMPTED_AT_EL0.fetch_add(1, Ordering::Relaxed);
+    PROCESSES.with(|table| {
+        if let Some(process) = table[from].as_mut() {
+            process.preemptions += 1;
+        }
+    });
+}
+
+/// How many times a tick took the process of thread `id` off the core.
+pub fn preemptions_of(id: ThreadId) -> u64 {
+    PROCESSES.with(|table| {
+        table[id.index]
+            .as_ref()
+            .map_or(0, |process| process.preemptions)
+    })
 }

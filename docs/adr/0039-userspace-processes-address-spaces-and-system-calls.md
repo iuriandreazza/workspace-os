@@ -154,7 +154,7 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   from `handle_sync_exception` and `handle_irq_exception`. The kernel's `svc
   #0x100` and `#0x101` are therefore taken only at EL1, and an EL0 `svc` with
   any immediate is never read as a yield or exit.
-- `SPSR_EL1.M[4]` is also checked (`0` is AArch64 EL0t) so that a frame the
+- `SPSR_EL1.M[4:0]` is also checked (`0` is AArch64 EL0t) so that a frame the
   kernel is about to `eret` into is known to be a user frame: the
   synthesised frame of a process has `SPSR = EL0t` with only IRQs unmasked
   (debug, SError and FIQ masked in PSTATE, as for kernel threads: ADR 0037; at
@@ -317,8 +317,11 @@ comes from EL0, where the kernel holds nothing).
   registers of the debug communications channel; `verify` asserts it.
 - **Nothing else is EL0-visible** that the kernel knows of: debug exceptions
   are masked in the synthesised frame (see the limits for what PSTATE does not
-  mask at EL0). `AMUSERENR_EL0` and the `SCTLR_EL1` bits of FEAT_LS64 are not
-  handled: no CPU the gate or the project's boards use has them.
+  mask at EL0). `AMUSERENR_EL0`, `POR_EL0` (FEAT_S1POE), `GCSPR_EL0` (FEAT_GCS) and the
+  `SCTLR_EL1` bits of FEAT_LS64 are not handled: no CPU the gate or the
+  project's boards use has them (QEMU's `-cpu max` has some, which the gate boots
+  without a program using them). A kernel that meets one saves it per process or
+  traps it before it runs programs there.
 
 ### Memory a user program can read
 
@@ -390,7 +393,8 @@ EL2, EL3, GICv2, GICv3, one core and four), after the scheduler's test, with
 output the smoke test compares line by line. None of the order depends on time:
 programs run to completion one after another from a kernel thread that polls
 `finished` with `yield_now()`, with the tick stopped, except the preemption
-phase, whose order a baton in user memory fixes, as ADR 0037's does.
+phase, whose order the kernel fixes by releasing the programs with a byte in
+their memory, as ADR 0037's baton does.
 
 1. **`hello`** prints its line through `write` and exits 0; the kernel reports
    `exited with status 0`.
@@ -406,7 +410,7 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
    (`mrs` of an EL1 register), `wfi`, an FP instruction, a
-   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac`, `dc zva`, a read of the PMU's cycle counter and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
+   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac`, `dc zva`, a read of the PMU's cycle counter and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1`, `CNTKCTL_EL1`, `PMUSERENR_EL0` or `MDSCR_EL1`). The report names
    each reason.
 3b. **Frames come back zeroed and the console cannot be forged**: a program
    fills its `.bss` and its stack with a pattern and exits, and the next program
@@ -416,11 +420,13 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
 4. **Syscalls that are refused do not kill**: an unknown number returns `-1`; a
    `write` with a bad pointer (null, kernel address, a range that wraps, a
    range that ends in an unmapped page) returns `-2`; a length of 257 returns `-3`;
-   the program prints the three results itself and exits.
+   the program prints each result itself and exits.
 5. **Preemption of EL0**: with the tick running (`interrupts::resume`), one
-   process spins until a baton in its own memory changes while a second prints
-   and hands it over: the first can only proceed if the tick took it off the
-   core from EL0 (counted: tick-driven switches from EL0 at least two).
+   process spins until the kernel changes a byte of its own memory, so only the
+   tick can take the core from it: the kernel waits for at least two tick-driven
+   switches from EL0, releases it, and it ends. A second process checks its
+   registers (item 6) and goes on until the tick has taken it off the core
+   twice too, and is then released. The programs end in that order.
 6. **The frame across EL0**: a user program that fills `x1`-`x7`, `x9`-`x17`,
    `x20`-`x28`, the flags and `TPIDR_EL0` with a pattern (the compiler keeps `x0`,
    `x8`, `x18`, `x19` and `x29` for itself), takes a syscall and the ticks, and

@@ -622,9 +622,9 @@ check_threads() {
 # their own cell at the same address and see their own value, every refused call
 # returns its error and the program goes on, and each of the illegal programs is
 # killed for the reason it must be killed for, alone, with the next one running
-# after it. The spinner and the program that checks its registers end in an order
-# the host's speed decides, so each is only required once. Frames and the lower
-# half came back at the end.
+# after it. The spinner is released once the tick has taken it off the core, and
+# the program that checks its registers once the tick has taken it off the core
+# too, so they end in that order. Frames and the lower half came back at the end.
 check_user_space() {
     local lines previous=0 number marker spec name class fault count kill wanted
     wait_for_line "user space: 33 programs started"
@@ -672,13 +672,11 @@ check_user_space() {
         if [[ "$marker" == 'hello\[1\]: hello from user space' || "$marker" == 'process 1 "hello" exited with status 0' ]]; then wanted=2; fi
         [[ "$(grep -c "^$marker\$" <<< "$lines" || true)" -eq "$wanted" ]] || fail "'$marker' not seen $wanted times as a whole line"
         number="$(grep -n "^$marker\$" <<< "$lines" | head -n 1 | cut -d: -f1)"
-        # The spinner and the register check end in an order nothing fixes.
-        if [[ "$marker" == 'spinner\[1\]: released' || "$marker" == "context\[2\]: context intact" ]]; then continue; fi
         [[ "$number" -gt "$previous" ]] || fail "'$marker' came out of order"
         previous="$number"
     done
     count="$(sed -n 's/^user space: \([0-9]*\) preemptions of a program at EL0 by the tick, registers intact across them$/\1/p' <<< "$lines")"
-    [[ "$count" =~ ^[0-9]+$ && "$count" -ge 2 ]] || fail "the tick took a program off the core '$count' times, expected at least 2"
+    [[ "$count" =~ ^[0-9]+$ && "$count" -ge 4 ]] || fail "the tick took a program off the core '$count' times, expected at least 4 (two for each of the two programs)"
     # Nothing a program prints after its illegal act may appear: it never got to.
     ! grep -q 'SURVIVED' <<< "$lines" || fail "an illegal program went on after the act that had to kill it"
     # Each illegal program: the exception class, the syndrome's fault status (a

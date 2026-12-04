@@ -290,9 +290,10 @@ extern "C" fn handle_user_sync(frame: &mut TrapFrame) {
 #[unsafe(no_mangle)]
 extern "C" fn handle_user_irq(frame: &mut TrapFrame) {
     let before = crate::threads::counters().preemptions;
+    let from = crate::threads::current_index();
     handle_irq_exception(frame);
     if crate::threads::counters().preemptions != before {
-        crate::process::count_preemption_at_el0();
+        crate::process::count_preemption_at_el0(from);
     }
 }
 
