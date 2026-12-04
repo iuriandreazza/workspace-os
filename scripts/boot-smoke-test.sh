@@ -627,7 +627,7 @@ check_threads() {
 # half came back at the end.
 check_user_space() {
     local lines previous=0 number marker spec name class fault count kill wanted
-    wait_for_line "user space: 21 programs started"
+    wait_for_line "user space: 25 programs started"
     lines="$(plain_log | sed -n 's/^  kernel  .\{4\}  //p')"
     for marker in \
         "user space: EL0 locked down (FP, SIMD, counters and wfi trap, stack alignment checked), lower half of 48 bits, idle at the empty root" \
@@ -648,12 +648,12 @@ check_user_space() {
         'refused\[1\]: nothing: 0' \
         'refused\[1\]: a line: 7' \
         'process 1 "refused" exited with status 0' \
-        "user space: 14 illegal programs killed one by one, each reported, the kernel and the next program went on" \
+        "user space: 18 illegal programs killed one by one, each reported, the kernel and the next program went on" \
         'user space: 2 images refused, one that is not an ELF and one that needs more page tables than a program may have, and nothing was left behind' \
         'spinner\[1\]: released' \
         "context\[2\]: context intact" \
         'user space: [0-9]* preemptions of a program at EL0 by the tick, registers intact across them' \
-        'user space: 21 programs started, 7 exited, 14 killed, every frame came back ([0-9]* frames of 4096 bytes), lower half idle'; do
+        'user space: 25 programs started, 7 exited, 18 killed, every frame came back ([0-9]* frames of 4096 bytes), lower half idle'; do
         # The first program runs again after the illegal ones, to show it still works.
         wanted=1
         if [[ "$marker" == 'hello\[1\]: hello from user space' || "$marker" == 'process 1 "hello" exited with status 0' ]]; then wanted=2; fi
@@ -686,7 +686,11 @@ check_user_space() {
         "kill_fp 0x07 0x1e00000 -" \
         "kill_bad_pc 0x22 0x0000000 0x200022" \
         "kill_brk 0x3c 0x0000000 -" \
-        "kill_svc_immediate 0x15 0x0000100 -"; do
+        "kill_svc_immediate 0x15 0x0000100 -" \
+        "kill_daif 0x18 0x00793e4 -" \
+        "kill_counter 0x18 0x034f801 -" \
+        "kill_ctr 0x18 0x032c001 -" \
+        "kill_cache_maintenance 0x18 0x012dc1c -"; do
         read -r name class iss fault <<< "$spec"
         kill="$(grep -E "^process [0-9]+ \"$name\" killed: " <<< "$lines" || true)"
         [[ "$(wc -l <<< "$kill")" -eq 1 && -n "$kill" ]] || fail "'$name' was not killed exactly once"
@@ -696,7 +700,7 @@ check_user_space() {
             [[ "$kill" == *"fault address $fault,"* ]] || fail "'$name' faulted at another address than $fault: $kill"
         fi
     done
-    [[ "$(grep -cE '^process [0-9]+ "kill_[a-z_]*" killed: ' <<< "$lines")" -eq 14 ]] || fail "not exactly 14 programs were killed"
+    [[ "$(grep -cE '^process [0-9]+ "kill_[a-z_]*" killed: ' <<< "$lines")" -eq 18 ]] || fail "not exactly 18 programs were killed"
     qemu_is_running || fail "QEMU exited after the user programs"
     ! grep -qF "$PANIC_MARKER" "$serial_log" || fail "the kernel panicked after the user programs"
 }

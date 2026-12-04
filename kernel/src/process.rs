@@ -9,7 +9,7 @@
 mod selftest;
 
 use core::fmt;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bootinfo::elf::{self, ElfError, UserRange};
 use kernelvm::{PAGE_SIZE, Permissions, USER_BASE, USER_END, USER_STACK};
@@ -33,6 +33,9 @@ struct Process {
 static PROCESSES: Exclusive<[Option<Process>; MAX_THREADS]> =
     Exclusive::new("the process table", [const { None }; MAX_THREADS]);
 
+/// Set by `init`: a program must not start on registers and a lower half that
+/// nobody locked down.
+static INITIALISED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicU64 = AtomicU64::new(0);
 static EXITED: AtomicU64 = AtomicU64::new(0);
 static KILLED: AtomicU64 = AtomicU64::new(0);
@@ -59,6 +62,7 @@ pub fn counters() -> Counters {
 /// Sets what EL0 may do and gives the lower half its shape. Once, before the
 /// first process; the boot test checks the result.
 pub fn init() {
+    INITIALISED.store(true, Ordering::Relaxed);
     arch::init_user_registers();
     mmu::enable_user_half();
     arch::verify_user_registers();
@@ -150,6 +154,10 @@ fn load(image: &[u8]) -> Result<(u64, u64), SpawnError> {
 /// Starts a process from an ELF image: it runs when the scheduler picks it. The
 /// image is copied into frames of its own, so it may be dropped.
 pub fn spawn(name: &'static str, image: &[u8]) -> Result<ThreadId, SpawnError> {
+    assert!(
+        INITIALISED.load(Ordering::Relaxed),
+        "user space: a program was started before `process::init`"
+    );
     let (root, entry) = load(image)?;
     let id = match threads::reserve_user() {
         Ok(id) => id,

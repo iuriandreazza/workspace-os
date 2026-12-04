@@ -166,14 +166,18 @@ impl<const TABLES: usize> FrameTables<'_, '_, TABLES> {
     /// Makes the tables visible to the walker: clean and invalidate to the point
     /// of coherency by address, then wait for it.
     fn publish(&self) {
-        let line_size = data_cache_line_size();
         for &table in &self.owned[..self.count] {
-            for line in (table..table + kernelvm::PAGE_SIZE).step_by(line_size) {
-                clean_and_invalidate(pointer_to(line) as u64);
-            }
+            clean_and_invalidate_frame(table);
         }
         // SAFETY: a barrier.
         unsafe { asm!("dsb ish", options(nostack, preserves_flags)) };
+    }
+}
+
+/// Cleans and invalidates every line of the frame at the physical `frame`.
+fn clean_and_invalidate_frame(frame: u64) {
+    for line in (frame..frame + kernelvm::PAGE_SIZE).step_by(data_cache_line_size()) {
+        clean_and_invalidate(pointer_to(line) as u64);
     }
 }
 
@@ -805,7 +809,19 @@ pub fn enable_user_half() {
 /// shaped for the processes. True before the first process and after the last.
 pub fn lower_half_is_idle() -> bool {
     let tcr = read_tcr();
-    read_ttbr0() == EMPTY_ROOT.load(Ordering::Relaxed)
+    let empty = EMPTY_ROOT.load(Ordering::Relaxed);
+    // SAFETY: the empty root is a table frame of the kernel's own, read in place
+    // through the linear map, which nothing writes after it was built.
+    let root_is_empty = unsafe {
+        core::slice::from_raw_parts(
+            pointer_to(empty) as *const u64,
+            kernelvm::PAGE_SIZE as usize / 8,
+        )
+    }
+    .iter()
+    .all(|&entry| entry == 0);
+    root_is_empty
+        && read_ttbr0() == EMPTY_ROOT.load(Ordering::Relaxed)
         && LOWER_ROOT.load(Ordering::Relaxed) == EMPTY_ROOT.load(Ordering::Relaxed)
         && tcr & kernelvm::TCR_EPD0 == 0
         && tcr & kernelvm::TCR_USER_HALF_MASK == kernelvm::TCR_USER_HALF
@@ -816,22 +832,27 @@ pub fn lower_half_is_idle() -> bool {
 /// change (ADR 0039).
 pub fn switch_lower_half(root: Option<u64>) {
     let target = root.unwrap_or_else(|| EMPTY_ROOT.load(Ordering::Relaxed));
-    if LOWER_ROOT.swap(target, Ordering::Relaxed) == target {
-        return;
+    if LOWER_ROOT.swap(target, Ordering::Relaxed) != target {
+        // SAFETY: `target` is the empty root or the complete root of a live process,
+        // built and published by `UserBuilder`; the kernel runs from the upper half.
+        unsafe {
+            asm!(
+                "msr ttbr0_el1, {target}",
+                "isb",
+                "tlbi vmalle1",
+                "dsb ish",
+                "isb",
+                target = in(reg) target,
+                options(nostack)
+            );
+        }
     }
-    // SAFETY: `target` is the empty root or the complete root of a live process,
-    // built and published by `UserBuilder`; the kernel runs from the upper half.
-    unsafe {
-        asm!(
-            "msr ttbr0_el1, {target}",
-            "isb",
-            "tlbi vmalle1",
-            "dsb ish",
-            "isb",
-            target = in(reg) target,
-            options(nostack)
-        );
-    }
+    // A process that runs on another's tables would read and write its memory.
+    assert!(
+        read_ttbr0() == target,
+        "user space: TTBR0_EL1 is {:#x} after a switch to {target:#x}",
+        read_ttbr0()
+    );
 }
 
 #[derive(Debug)]
@@ -896,6 +917,10 @@ impl<'a, 'f> UserBuilder<'a, 'f> {
             .frames
             .alloc()
             .ok_or(UserSpaceError::OutOfFrames)?;
+        // A line the previous owner left dirty must not come back over what is
+        // written (the direct path runs with the caches off, so the writes below
+        // are not cacheable there).
+        clean_and_invalidate_frame(frame);
         // SAFETY: the frame was just handed out, so nothing else uses it, and the
         // linear map covers it at `pointer_to(frame)`; the page is written whole.
         unsafe {

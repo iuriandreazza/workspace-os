@@ -292,6 +292,11 @@ comes from EL0, where the kernel holds nothing).
 - **A refused image leaves nothing behind**: the boot test loads an image that
   is not an ELF and one that needs more page tables than a program may have,
   and checks that no frame, no process and no thread was left.
+- **`SCXTNUM_EL0` and `TPIDR2_EL0`**: where `ID_AA64PFR0_EL1.CSV2` is 2 or more,
+  `SCTLR_EL1.TSCXT` is set so that EL0 traps on `SCXTNUM_EL0`; where
+  `ID_AA64PFR1_EL1.SME` is not 0, `EnTP2` is cleared so that EL0 traps on
+  `TPIDR2_EL0`. No process state holds either, so neither may be reachable.
+  `verify` asserts both.
 - **`SCTLR_EL1`** gets the EL0-related bits set explicitly: `SA0` set (stack
   alignment checked at EL0), `E0E` clear (little endian), and `UCT`, `UCI`,
   `DZE`, `UMA`, `nTWI`, `nTWE` clear (reading `CTR_EL0`, cache maintenance,
@@ -388,7 +393,7 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
    (`msr daifset`, `mrs` of an EL1 register), `wfi`, an FP instruction, a
-   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate. The report names
+   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, and `dc civac` (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
    each reason.
 4. **Syscalls that are refused do not kill**: an unknown number returns `-1`; a
    `write` with a bad pointer (null, kernel address, a range that wraps, a
@@ -466,6 +471,15 @@ The existing boots stay unchanged except for the lines this ADR adds.
   branch-predictor flush. The CPU the gate runs on is not vulnerable to the
   first, and the gate cannot show either. A later ADR if the system ever runs
   untrusted code on such a core.
+- **Exceptions that no PSTATE bit masks at EL0.** An SError or a FIQ pending when
+  the first `eret` to EL0 happens is taken from EL0 whatever `A` and `F` say, and
+  reaches vector slots 10 and 11, which are unhandled: a kernel panic. Nothing
+  the boot's hardware raises these; a kernel that meets such hardware gives them
+  handlers (K10 and the interrupt work). The same holds for a debug exception
+  from a breakpoint the firmware left armed, which kills the program instead.
+- **`PMUSERENR_EL0` is written where a PMU exists**, which assumes that
+  `MDCR_EL3.TPM` does not trap it to a monitor that has no handler: the EL2 path
+  sets `MDCR_EL2`, the EL3 path does not touch `MDCR_EL3`. Not met on QEMU.
 - **QEMU TCG does not model the `SP` alignment check** (`SCTLR_EL1.SA0`): the kernel sets it and verifies the register, but no boot can show a misaligned `SP` killing a program, so the gate's killer for alignment is a misaligned `PC`.
 - **No FP/SIMD for user programs** and no per-process FP state.
 - **No PAN, no UAO, no BTI, no pointer authentication** for user or kernel;

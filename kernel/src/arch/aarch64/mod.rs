@@ -297,6 +297,12 @@ pub fn memory_attributes(address: usize) -> Option<u8> {
 /// run cache maintenance and `dc zva`, `UMA` lets EL0 change DAIF, and `nTWI`
 /// and `nTWE` clear make `wfi` and `wfe` at EL0 trap.
 const SCTLR_SA0: u64 = 1 << 4;
+/// Where `ID_AA64PFR0_EL1.CSV2` is 2 or more: `SCXTNUM_EL0` exists, and with this
+/// bit set EL0 traps on it, so it cannot carry a value between processes.
+const SCTLR_TSCXT: u64 = 1 << 20;
+/// Where `ID_AA64PFR1_EL1.SME` is not 0: with this bit clear EL0 traps on
+/// `TPIDR2_EL0`, which no process state holds.
+const SCTLR_ENTP2: u64 = 1 << 60;
 const SCTLR_EL0_MUST_BE_CLEAR: u64 =
     (1 << 24) | (1 << 15) | (1 << 26) | (1 << 14) | (1 << 9) | (1 << 16) | (1 << 18);
 
@@ -304,7 +310,7 @@ const SCTLR_EL0_MUST_BE_CLEAR: u64 =
 /// registers. Their values are unknown after a drop from EL2 or EL3 and the
 /// firmware's on the bootloader path, so nothing is inherited.
 pub fn init_user_registers() {
-    let sctlr = (system_control() | SCTLR_SA0) & !SCTLR_EL0_MUST_BE_CLEAR;
+    let sctlr = user_sctlr(system_control());
     // SAFETY: `CPACR_EL1` zero traps FP, SIMD and SVE at every level (the kernel
     // is soft-float and uses none); `CNTKCTL_EL1` zero keeps EL0 away from the
     // counter and the timers; the `SCTLR_EL1` change touches only the bits named
@@ -330,6 +336,40 @@ pub fn init_user_registers() {
             )
         };
     }
+}
+
+/// What `SCTLR_EL1` holds once EL0 is locked down, from `current`.
+fn user_sctlr(current: u64) -> u64 {
+    let mut sctlr = (current | SCTLR_SA0) & !SCTLR_EL0_MUST_BE_CLEAR;
+    if id_field(IdRegister::Pfr0, 56) >= 2 {
+        sctlr |= SCTLR_TSCXT;
+    }
+    if id_field(IdRegister::Pfr1, 24) != 0 {
+        sctlr &= !SCTLR_ENTP2;
+    }
+    sctlr
+}
+
+enum IdRegister {
+    Pfr0,
+    Pfr1,
+}
+
+/// A four-bit field of an ID register, from bit `shift`.
+fn id_field(register: IdRegister, shift: u32) -> u64 {
+    let value: u64;
+    // SAFETY: reading an ID register has no side effects.
+    unsafe {
+        match register {
+            IdRegister::Pfr0 => {
+                asm!("mrs {}, id_aa64pfr0_el1", out(reg) value, options(nomem, nostack, preserves_flags))
+            }
+            IdRegister::Pfr1 => {
+                asm!("mrs {}, id_aa64pfr1_el1", out(reg) value, options(nomem, nostack, preserves_flags))
+            }
+        }
+    }
+    (value >> shift) & 0xf
 }
 
 /// `ID_AA64DFR0_EL1.PMUVer`: 0 is no PMU, 0xf an implementation-defined one that
@@ -386,6 +426,11 @@ pub fn verify_user_registers() {
             "user space: PMUSERENR_EL0 is {pmuserenr:#x}: EL0 can reach the performance counters"
         );
     }
+    assert!(
+        user_sctlr(sctlr) == sctlr,
+        "user space: SCTLR_EL1 is {sctlr:#x}, not {:#x}: EL0 can reach SCXTNUM_EL0 or TPIDR2_EL0",
+        user_sctlr(sctlr)
+    );
     assert!(
         sctlr & SCTLR_SA0 != 0 && sctlr & SCTLR_EL0_MUST_BE_CLEAR == 0,
         "user space: SCTLR_EL1 is {sctlr:#x}: EL0 can do more than ADR 0039 allows"
