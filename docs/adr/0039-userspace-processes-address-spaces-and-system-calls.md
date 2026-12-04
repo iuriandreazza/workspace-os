@@ -78,7 +78,7 @@ threads in one process, and processes that block, are K9 and later.
 - A user thread **does not use its kernel stack slot**: it never runs at EL1
   except inside an exception, which runs on the exception stack and keeps its
   state in the frame. The slot is mapped and unused, a cost of the shared table
-  that is accepted for K8 (64 processes at most, as 64 threads).
+  that is accepted for K8 (62 processes at most: the scheduler hands out thread indexes 1 to 62).
 - The kernel does not know users (ADR 0007): a process has no uid. K9's
   capabilities are what a process will hold.
 
@@ -109,7 +109,10 @@ threads in one process, and processes that block, are K9 and later.
   TLB flush per process switch, and keeps a missing-`tlbi` bug out of reach of
   QEMU TCG, which does not model the TLB (ADR 0019, 0033). User pages are `nG`
   already, so ASIDs can be added later as a local change with their own ADR
-  once a trace shows the flush costing something.
+  once a trace shows the flush costing something. The instruction cache is
+  invalidated on a switch where `CTR_EL0.L1Ip` says it is VIVT and tagged with
+  the ASID (all of them ASID 0 here); the other kinds cannot answer one
+  process's fetch with another's line.
 - **`T0SZ` is written with `EPD0` set**, before the first process starts, never
   with walks on (ADR 0033's reason for writing `T1SZ` in `boot.s`: the walker
   must never read a table of one shape with the size of the other). `TCR_EL1.TBI0`
@@ -184,7 +187,7 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   | `x8` | Name | Arguments | Does |
   |---|---|---|---|
   | 0 | `exit` | `x0` = status | ends the process; the kernel reports the status |
-  | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, one `klog!` line per line of text (each is written with IRQs masked, ADR 0037), and returns the length |
+  | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, as one `klog!` line (IRQs masked for the whole write, ADR 0037; newlines in the text print as `?`), and returns the length |
   | 2 | `yield` | none | gives the core to the next ready thread and returns 0; added while implementing, so that a program can show that its registers survive a switch it asks for (the `context` test) |
 
   The console line is `name[pid]: text`, one line per newline of the text, with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
@@ -351,7 +354,7 @@ comes from EL0, where the kernel holds nothing).
   have them with no change to the boot protocol (ADR 0013) or to the
   bootloader. Programs that come from disk need a filesystem server (K10 and
   later) or the initrd handling of ADR 0025, which are other items; the
-  kernel's `process::spawn(&[u8], name)` takes any ELF in memory, so that day
+  kernel's `process::spawn(name, image)` takes any ELF in memory, so that day
   only the source changes.
 - The first program, `user/hello`, writes `hello from user space` and exits 0.
   `user/` also holds the programs of the gate (below): each does one thing,
@@ -361,15 +364,16 @@ comes from EL0, where the kernel holds nothing).
 ### Where the code lives
 
 - `bootinfo::elf`: segment flags and the user-image checks (host-tested).
-- `kernelvm`: user page builders (`user_page` permissions next to `Permissions`),
-  `USER_BASE`, `USER_END`, the stack constants, a `free_tree` that walks a
-  root and returns the frames to release, `copy_range` helpers that validate a
-  buffer against a table, all host-tested with the same fake table memory the
-  crate's tests already use.
+- `kernelvm`: the user permissions next to `Permissions`, `USER_BASE`,
+  `USER_END`, the stack constants, the release walk of a root, and the
+  translation and chunking that validate a buffer against a table, all
+  host-tested with the same fake table memory the crate's tests already use.
 - `kernel/src/arch/aarch64/`: the two entry variants in `exceptions.s`,
   `handle_user_sync`, `handle_user_irq` and the `TTBR0` switch in
-  `exceptions.rs`, `T0SZ`, `CPACR_EL1`, `CNTKCTL_EL1` and the `SCTLR_EL1` EL0
-  bits in `boot.s`/`mmu.rs`, the checks in `verify`.
+  `exceptions.rs`, `T0SZ` and the lower half (`UserBuilder`, `release_user_space`,
+  `for_each_user_chunk`) in `mmu.rs`, `CPACR_EL1`, `CNTKCTL_EL1` and the
+  `SCTLR_EL1` EL0 bits in `mod.rs` (`init_user_registers`, checked by
+  `verify_user_registers`).
 - `kernel/src/process.rs` and `kernel/src/syscall.rs`: the process table, spawn,
   teardown, the call table; `kernel/src/process/selftest.rs`: the boot test.
 - `user/*`: the programs.
@@ -377,7 +381,7 @@ comes from EL0, where the kernel holds nothing).
 ### The gate
 
 The boot test runs in **every boot that reaches the end** (direct, UEFI, EL1,
-EL2, EL3, GICv2, GICv3, one and four cores), after the scheduler's test, with
+EL2, EL3, GICv2, GICv3, one core and four), after the scheduler's test, with
 output the smoke test compares line by line. None of the order depends on time:
 programs run to completion one after another from a kernel thread that polls
 `finished` with `yield_now()`, with the tick stopped, except the preemption
@@ -385,8 +389,8 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
 
 1. **`hello`** prints its line through `write` and exits 0; the kernel reports
    `exited with status 0`.
-2. **Two address spaces**: two processes of the same program, linked at the
-   same address, each store a distinct byte pattern at the same virtual
+2. **Two address spaces**: two programs (`space_a` and `space_b`), linked at
+   the same address, each store a distinct byte pattern at the same virtual
    address, `write` it back after the other has run (forced by order), and print
    what they read: each reads its own. A mutant that shares one table, or that
    forgets to switch `TTBR0_EL1`, fails.
@@ -397,7 +401,7 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
    (`msr daifset`, `mrs` of an EL1 register), `wfi`, an FP instruction, a
-   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac` and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
+   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac`, `dc zva`, a read of the PMU's cycle counter and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
    each reason.
 4. **Syscalls that are refused do not kill**: an unknown number returns `-1`; a
    `write` with a bad pointer (null, kernel address, a range that wraps, a
@@ -424,10 +428,13 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    boundary of a page, an unmapped page in the middle, an upper-half address,
    a read-only page as output) and `free_tree` (every frame returned once, none
    twice).
-9. **`verify`** fails the boot if `CPACR_EL1`, `CNTKCTL_EL1` or the EL0 bits of
-   `SCTLR_EL1` are not what this ADR says, if `T0SZ` is not 16, if a
-   process-switch leaves `TTBR0_EL1` on a root that is not the next thread's,
-   or if an upper-half leaf is user-accessible.
+9. **The boot fails** if `verify_user_registers` finds `CPACR_EL1`, `CNTKCTL_EL1`,
+   `MDSCR_EL1`, `PMUSERENR_EL0` or the EL0 bits of `SCTLR_EL1` other than this
+   ADR says; if `lower_half_is_idle` finds the shape of the user half (`T0SZ`
+   16, walks on) or the empty root wrong; if a switch leaves `TTBR0_EL1` on a
+   root that is not the next thread's (asserted in `switch_lower_half`); or if
+   the audit of a process's tables finds an upper-half leaf that is
+   user-accessible or user-executable.
 
 Each check is confirmed by mutation before the pull request: stop switching
 `TTBR0_EL1`, set `AP[1]` on a kernel leaf, skip the pointer check, skip a
@@ -440,10 +447,13 @@ The existing boots stay unchanged except for the lines this ADR adds.
 - The kernel has one more mode in the frame (EL0t) and two more vector entries;
   every other mechanism of ADR 0037 is reused as it was. A process switch costs
   a full TLB flush. A syscall costs an exception entry and the save and restore of the frame (no switch, no copy).
-- At most 64 processes and, being threads too, 64 in total with kernel threads.
+- At most 62 processes and, being threads too, 62 in total with kernel threads.
   Each program is at most `USER_END`'s span, no heap, no growth, no sharing.
 - Memory a process owns returns to the allocator when it ends, by walking its
   own tables; nothing outlives it.
+- **ADR 0029 and ADR 0037 renamed**: the heap's lock (`Locked`, `Locked::with`) is
+  now `Exclusive` (`kernel/src/exclusive.rs`), shared by the heap, the
+  scheduler's state and the process table; what those ADRs say about it holds.
 - **ADR 0019 amended**: "nothing is reachable from EL0, and K8 will add what it
   needs" is now the `user_*` builders and the per-process lower half; the kernel
   leaves stay unreachable and the audit enforces it. **ADR 0033 amended**: the
@@ -499,7 +509,7 @@ The existing boots stay unchanged except for the lines this ADR adds.
 - **A process cannot be killed from outside** in K8 (no `kill`, no
   supervisor): only its own faults and its own exit end it. K9's capabilities
   decide who may.
-- **A write to the console masks IRQs for each of its lines** (up to 256 bytes,
+- **A write to the console masks IRQs for the whole call** (up to 256 bytes,
   up to about 22 ms at 115200 baud on a real UART): the same trade as ADR 0037's
   `klog!` lines, with the same answer (K10).
 - Programs come from the kernel image only.

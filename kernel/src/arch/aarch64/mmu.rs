@@ -208,6 +208,15 @@ fn clean_to_unification(address: usize, length: usize) {
     unsafe { asm!("dsb ish", options(nostack, preserves_flags)) };
 }
 
+/// `CTR_EL0.L1Ip` is `0b01` for an instruction cache that is VIVT and tagged
+/// with the ASID, the one kind whose lines survive a change of `TTBR0`.
+fn instruction_cache_is_asid_tagged() -> bool {
+    let ctr: u64;
+    // SAFETY: reading `CTR_EL0` has no side effects.
+    unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack, preserves_flags)) };
+    (ctr >> 14) & 0b11 == 0b01
+}
+
 /// The smallest data cache line, in bytes: `CTR_EL0.DminLine` is its log2 in
 /// words.
 fn data_cache_line_size() -> usize {
@@ -846,6 +855,12 @@ pub fn switch_lower_half(root: Option<u64>) {
                 options(nostack)
             );
         }
+    }
+    if instruction_cache_is_asid_tagged() {
+        // Every process runs at the same addresses with ASID 0: lines of the
+        // previous one's code must not answer the next one's fetches.
+        // SAFETY: instruction cache maintenance changes no data.
+        unsafe { asm!("ic iallu", "dsb nsh", "isb", options(nostack)) };
     }
     // A process that runs on another's tables would read and write its memory.
     assert!(

@@ -34,10 +34,12 @@ const SPACE_B: (&str, &[u8]) = program!("space_b");
 const REFUSED: (&str, &[u8]) = program!("refused");
 const SPINNER: (&str, &[u8]) = program!("spinner");
 const CONTEXT: (&str, &[u8]) = program!("context");
+const TPIDR_CLEAN: (&str, &[u8]) = program!("tpidr_clean");
+const WRITE_SPAN: (&str, &[u8]) = program!("write_span");
 
 /// One program per illegal act. Each must end in a report and none may reach the
 /// line that says it survived.
-const KILLERS: [(&str, &[u8]); 19] = [
+const KILLERS: [(&str, &[u8]); 21] = [
     program!("kill_write_kernel_text"),
     program!("kill_read_kernel_data"),
     program!("kill_read_linear"),
@@ -57,6 +59,8 @@ const KILLERS: [(&str, &[u8]); 19] = [
     program!("kill_ctr"),
     program!("kill_cache_maintenance"),
     program!("kill_dcc"),
+    program!("kill_dzva"),
+    program!("kill_pmu"),
 ];
 
 /// Where `spinner` keeps the byte it waits on: the first page of its data, which
@@ -191,6 +195,7 @@ pub fn selftest(mut out: impl Write) {
     let (a, b) = (start(SPACE_A), start(SPACE_B));
     wait_until("the two programs", || finished(a) && finished(b));
     run(REFUSED);
+    run(WRITE_SPAN);
     let before = counters();
     for killer in KILLERS {
         run(killer);
@@ -230,6 +235,8 @@ pub fn selftest(mut out: impl Write) {
         finished(spinner) && finished(context)
     });
     interrupts::stop();
+    // Both are gone: a program that starts now has none of their `TPIDR_EL0`.
+    run(TPIDR_CLEAN);
     let preempted = counters().preempted_at_el0 - started;
     klog!(
         Ok,

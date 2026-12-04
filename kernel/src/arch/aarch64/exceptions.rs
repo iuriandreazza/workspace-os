@@ -85,6 +85,11 @@ impl TrapFrame {
         self.spsr & SPSR_MODE_MASK == 0
     }
 
+    /// The system call number (ADR 0039): `x8`.
+    pub fn syscall_number(&self) -> u64 {
+        self.x[8]
+    }
+
     pub fn register(&self, number: usize) -> u64 {
         self.x[number]
     }

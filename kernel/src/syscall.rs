@@ -19,11 +19,9 @@ pub const TOO_LONG: i64 = -3;
 /// The most `write` takes at once: a refused length is `TOO_LONG`.
 pub const MAX_WRITE: u64 = 256;
 
-const NUMBER: usize = 8;
-
 pub fn handle(frame: &mut TrapFrame) {
     let (first, second) = (frame.register(0), frame.register(1));
-    let result = match frame.register(NUMBER) {
+    let result = match frame.syscall_number() {
         EXIT => return process::exit_current(frame, first),
         WRITE => write(first, second),
         YIELD => {
@@ -54,8 +52,8 @@ impl fmt::Display for Printable<'_> {
     }
 }
 
-/// `write(pointer, length)`: each line of the text is one console line,
-/// `name[pid]: text`. Returns the length.
+/// `write(pointer, length)`: the text is one console line, `name[pid]: text`.
+/// Returns the length.
 fn write(pointer: u64, length: u64) -> i64 {
     if length > MAX_WRITE {
         return TOO_LONG;
@@ -84,9 +82,9 @@ fn write(pointer: u64, length: u64) -> i64 {
     let text = text.strip_suffix(b"\n").unwrap_or(text);
     if length > 0 {
         let mut console = board::console();
-        for line in text.split(|&byte| byte == b'\n') {
-            klog!(Info, console, "{name}[{pid}]: {}", Printable(line));
-        }
+        // One line however many newlines the text has (they print as `?`), so the
+        // time with IRQs masked is bounded by the 256 bytes and not by a count of lines.
+        klog!(Info, console, "{name}[{pid}]: {}", Printable(text));
     }
     length as i64
 }
