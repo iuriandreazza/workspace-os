@@ -235,9 +235,10 @@ pub fn selftest(mut out: impl Write) {
     let spinner = start(SPINNER);
     let context = start(CONTEXT);
     let started = counters().preempted_at_el0;
-    wait_until("the tick taking a program off the core", || {
-        counters().preempted_at_el0 - started >= PREEMPTIONS_WANTED
-    });
+    wait_until(
+        "the tick taking the program that never calls the kernel off the core",
+        || preemptions_of(spinner) >= PREEMPTIONS_WANTED,
+    );
     poke(spinner, SPINNER_RELEASE, 1);
     wait_until("the program that waits for the kernel", || {
         finished(spinner)

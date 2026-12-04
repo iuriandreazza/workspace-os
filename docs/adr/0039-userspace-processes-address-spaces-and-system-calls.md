@@ -129,7 +129,9 @@ threads in one process, and processes that block, are K9 and later.
   it holds while a kernel thread runs, not while a process does, and
   `mmu::verify`'s lower-half checks (EPD0 set, probes that fault) become "the
   root in `TTBR0_EL1` is the empty one and the probes fault" run before the
-  first process starts, and again when the boot test has ended every process.
+  first process starts; once the boot test has ended every process,
+  `lower_half_is_idle` checks the idle state again (empty root, every entry
+  zero, the shape of the user half), without translation probes.
   The audit gains the check that no leaf of the upper half has `AP[1]` set or
   `UXN` clear (the audit already refused a user-reachable leaf), and that every
   leaf of a process root is inside `USER_BASE..USER_END`.
@@ -272,9 +274,10 @@ comes from EL0, where the kernel holds nothing).
 
 ### FP, SIMD, and the registers EL0 could use
 
-- **FP and SIMD are off for everyone**: `CPACR_EL1` is written to `0` at boot (FP,
-  SIMD and SVE trap at EL0 and EL1) and read back (`verify` fails the boot if
-  not). A user program that touches an FP register is killed (`EC 0x07`),
+- **FP and SIMD are off for everyone**: `CPACR_EL1` is written to `0` when user space is
+  first initialised (`process::init`, on the first spawn) and read back
+  (`verify_user_registers` fails the boot if not); a kernel that never spawns
+  a process leaves it as the boot code found it. A user program that touches an FP register is killed (`EC 0x07`),
   which is the answer until a later ADR gives processes saved FP state and a
   lazy or eager switch; the kernel is soft-float, so there is no state to
   save today and no cost. User programs are built soft-float too.
@@ -405,13 +408,13 @@ their memory, as ADR 0037's baton does.
    forgets to switch `TTBR0_EL1`, fails.
 3. **One killer per illegal act**, each a separate process, each ending in a
    report line, and the run ends with a normal program that prints, so the kernel is seen
-   to go on: a write to kernel text (an upper-half address), a read of a kernel
-   data address, a read through the linear map of a frame, a jump to a kernel
+   to go on: a write to kernel text (an upper-half address), a read of the first byte of the
+   kernel image, a read through the linear map of a frame, a jump to a kernel
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
    (`mrs` of an EL1 register), `wfi`, an FP instruction, a
-   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac`, `dc zva`, a read of the PMU's cycle counter and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1`, `CNTKCTL_EL1`, `PMUSERENR_EL0` or `MDSCR_EL1`). The report names
-   each reason.
+   misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac`, `dc zva`, a read of the PMU's cycle counter and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1`, `CNTKCTL_EL1`, `PMUSERENR_EL0` or `MDSCR_EL1`). The report gives
+   the exception class and syndrome of each.
 3b. **Frames come back zeroed and the console cannot be forged**: a program
    fills its `.bss` and its stack with a pattern and exits, and the next program
    reads its own `.bss`, the tail of a file-backed page and its stack and finds
