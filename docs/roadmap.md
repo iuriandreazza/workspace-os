@@ -178,6 +178,7 @@ and left out of the workspace's `default-members` (S3,
 | Item | Session | Gate addition | Status |
 |---|---|---|---|
 | T1 | Automatic licence check of the third-party crates (ADR 0005, ADR 0017) | `scripts/check-licences.py` with unit tests: a crate with a refused licence, no licence, or an MPL-2.0 crate or version not in the ADR 0017 table fails the gate | done |
+| T2 | Make the three flaky `intent-shell` tests deterministic: the SOUL lock kept by a forked child (`soul_change_tests`), the port race of `model::tests::nothing_listening_is_an_error_at_once`, and the creation minute in `tests/reply_session.rs` | A test for the lock released while a copy of its descriptor is open; no test of the crate depends on a bound-then-dropped port or on the clock minute | in progress |
 
 ## Model notes: Bonsai 8B
 

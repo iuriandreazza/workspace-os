@@ -475,10 +475,9 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_an_error_at_once() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        drop(listener);
-        let error = LlamaSpeaker::new(&address).reply("s", "f").unwrap_err();
+        let error = LlamaSpeaker::new(crate::testing::NOTHING_LISTENING)
+            .reply("s", "f")
+            .unwrap_err();
         assert!(error.contains("cannot connect"), "{error}");
     }
 

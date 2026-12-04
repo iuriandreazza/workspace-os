@@ -194,6 +194,16 @@ struct Lock {
     _file: File,
 }
 
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A `flock` belongs to the open file, not to the descriptor: a process forked by
+        // another thread in the same window holds a copy of the descriptor until it
+        // execs, and closing ours would leave the SOUL locked until then.
+        // SAFETY: the descriptor belongs to `_file`, which is still open here.
+        unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 impl Lock {
     fn acquire(path: &Path) -> Result<Self, ApplyError> {
         // Non-blocking, and only a regular file: a named pipe planted as the
@@ -505,6 +515,29 @@ mod tests {
     use super::*;
     use crate::soul_change::ChangeKind;
     use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn a_copy_of_the_lock_descriptor_does_not_keep_the_soul_locked() {
+        let dir =
+            std::env::temp_dir().join(format!("intent-shell-lock-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".lock");
+        let lock = Lock::acquire(&path).unwrap();
+        // What a process forked by another thread holds until it execs.
+        // SAFETY: the descriptor belongs to `lock`, which is alive; `dup` touches no memory.
+        let copy = unsafe { libc::dup(lock._file.as_raw_fd()) };
+        assert!(copy >= 0);
+        drop(lock);
+        let again = Lock::acquire(&path);
+        // SAFETY: `copy` was returned by `dup` above and is closed once.
+        unsafe { libc::close(copy) };
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            again.is_ok(),
+            "the SOUL stayed locked after the lock was dropped"
+        );
+    }
 
     #[test]
     fn an_entry_that_could_not_be_committed_is_kept_and_not_deleted() {
