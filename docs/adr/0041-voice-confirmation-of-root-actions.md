@@ -1,9 +1,9 @@
 ---
 title: "ADR 0041: Voice confirmation of root actions: a speaker model that only produces an embedding, a challenge phrase, the password, and no claim against cloned voices"
 type: adr
-status: proposed
+status: accepted
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-04
 tags: [speech, voice, biometrics, security, root, confirmation, licence, shell]
 ---
 
@@ -11,7 +11,11 @@ tags: [speech, voice, biometrics, security, root, confirmation, licence, shell]
 
 ## Status
 
-**Proposed (2026-11-30), for the user to accept.** It builds the "Confirming a
+**Accepted (2026-12-04).** Proposed on 2026-11-30; the user accepted every
+decision as written: build it as an opt-in (0), CAM++ under CC BY 4.0 (1),
+an embedding-only model process and the flow of decision 3 (2, 3), the
+password added by S11b-2 (4), the voiceprint at rest for the macOS host
+prototype only (5), and voice never required for an account (6). It builds the "Confirming a
 root action by voice" section of ADR 0007 and answers its open question ("which
 local speaker-verification model to use, its error rates, and its licence").
 ADR 0007, 0031 and 0036 stay accepted; ADR 0038 is still proposed and this ADR
