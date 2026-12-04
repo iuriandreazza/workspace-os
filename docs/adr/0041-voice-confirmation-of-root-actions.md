@@ -245,7 +245,11 @@ request (ADR 0031, section 5, point 6).
 ### 7. The voiceprint at rest (changes ADR 0007 on one point)
 
 ADR 0007 says voiceprints are stored "encrypted". This ADR **supersedes ADR
-0007 on that word, for the host**, as follows:
+0007 on that word, **for the host prototype only** (the `intent-shell/` crate
+on macOS, where the speech components also run, ADR 0031), as follows. The
+Keychain is a macOS facility: the new kernel has nothing equivalent, and this
+decision is not the design of voiceprint storage inside the OS (see "Inside the
+OS" at the end of this section).
 
 - The file is in the user's own data directory, directory mode 0700, file mode
   0600, owned by the user, written to a temporary name and renamed (as the SOUL
@@ -271,6 +275,17 @@ ADR 0007 says voiceprints are stored "encrypted". This ADR **supersedes ADR
   explicit consent as a basis; enrolment is that explicit act, and says so.
   The LGPD was not read (unreachable) and is part of the legal review already
   open in the roadmap.
+
+**Inside the OS.** Nothing is decided. A voiceprint there belongs to a system
+server that keeps the user's files under the permissions of ADR 0007 and holds
+its own key, which depends on the filesystem server, accounts and the installer
+(K9, S12), none of which exist yet; and the OS has no audio driver either (S12,
+ADR 0031). To keep the choice open, S11b-2 puts the voiceprint behind a
+`VoiceprintStore` port (read, write, erase), with the macOS adapter above and a
+fake for tests; the checks, the thresholds and the file's contents (the vector,
+the model's hash, a format number) do not depend on the adapter. When the OS has
+the pieces, a new ADR chooses its adapter and says whether "encrypted" in ADR
+0007 is met there.
 
 ### 8. What the broker and the log see
 
@@ -349,7 +364,8 @@ user does not accept, voice confirmation is not built (decision 0).
   being able to add it, and S12 for the real accounts.
 - `--administrator` stays a flag until S12.
 - Encryption of the voiceprint on the host is limited to what the Keychain
-  allows, and protects copies, not the user's own processes.
+  allows, and protects copies, not the user's own processes. Inside the OS
+  nothing about storing a voiceprint is decided.
 - Real microphone capture has never been run (S11-2), so no recording-quality
   assumption is checked.
 
@@ -368,9 +384,10 @@ user does not accept, voice confirmation is not built (decision 0).
 4. Accept that S11b-2 adds the password to the typed confirmation too
    (decision 6), and that it stops and reports if the password cannot be
    checked safely.
-5. Accept the supersession of "encrypted" in ADR 0007 on the host (decision
-   7): Keychain-encrypted if workable, and your approval if only a 0600 file
-   is possible.
+5. Accept the supersession of "encrypted" in ADR 0007 **for the macOS host
+   prototype only** (decision 7): Keychain-encrypted if workable, and your
+   approval if only a 0600 file is possible; storage inside the OS is left to a
+   later ADR, behind a `VoiceprintStore` port.
 6. Decide whether voice may ever be **required** for an account (no typed
    path). It is the only configuration where voice adds a guarantee, and it
    would change ADR 0007's rule that typed confirmation is always available.
