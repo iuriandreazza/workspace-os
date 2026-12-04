@@ -122,7 +122,9 @@ threads in one process, and processes that block, are K9 and later.
   empty lower half exactly as before. A process switch is:
   next thread's frame copied in, `TTBR0_EL1` set to the next thread's process
   root (or the empty root for a kernel thread), TLB flush, `eret`. It is part of
-  the switch in `exceptions.rs`; `ReadySet` and `Policy` do not see it.
+  the switch in the kernel's `threads` glue (`threads::apply` calls
+  `process::activate`, which calls `mmu::switch_lower_half`); `ReadySet` and
+  `Policy` do not see it, and `threads` and `process` know each other.
   This **amends ADR 0033's "no virtual address below the upper half translates"**:
   it holds while a kernel thread runs, not while a process does, and
   `mmu::verify`'s lower-half checks (EPD0 set, probes that fault) become "the
@@ -190,7 +192,7 @@ entries; 10, 11 (FIQ, SError) and 12 to 15 (AArch32: never supported) stay
   | 1 | `write` | `x0` = pointer, `x1` = length (at most 256) | writes the bytes to the console, as one `klog!` line (IRQs masked for the whole write, ADR 0037; newlines in the text print as `?`), and returns the length |
   | 2 | `yield` | none | gives the core to the next ready thread and returns 0; added while implementing, so that a program can show that its registers survive a switch it asks for (the `context` test) |
 
-  The console line is `name[pid]: text`, one line per newline of the text, with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
+  The console line is `name[pid]: text`, one line per call (newlines print as `?`), with every byte that is not printable ASCII or a tab replaced, so a program cannot forge a kernel line. The pid is the thread's index in the table of ADR 0037.
 
   No file descriptors: ADR 0014 says resources are path-free, and K9 gives
   processes capabilities, not integers. `write` is the console because the
@@ -301,6 +303,9 @@ comes from EL0, where the kernel holds nothing).
   `ID_AA64PFR1_EL1.SME` is not 0, `EnTP2` is cleared so that EL0 traps on
   `TPIDR2_EL0`. No process state holds either, so neither may be reachable.
   `verify` asserts both.
+- **The pointer authentication enables, `EnRCTX` and the EL0 tag checks** of
+  `SCTLR_EL1` are cleared too, so no key or tag shared by every process is in
+  use.
 - **`SCTLR_EL1`** gets the EL0-related bits set explicitly: `SA0` set (stack
   alignment checked at EL0), `E0E` clear (little endian), and `UCT`, `UCI`,
   `DZE`, `UMA`, `nTWI`, `nTWE` clear (reading `CTR_EL0`, cache maintenance,
@@ -369,7 +374,7 @@ comes from EL0, where the kernel holds nothing).
   translation and chunking that validate a buffer against a table, all
   host-tested with the same fake table memory the crate's tests already use.
 - `kernel/src/arch/aarch64/`: the two entry variants in `exceptions.s`,
-  `handle_user_sync`, `handle_user_irq` and the `TTBR0` switch in
+  `handle_user_sync` and `handle_user_irq` in
   `exceptions.rs`, `T0SZ` and the lower half (`UserBuilder`, `release_user_space`,
   `for_each_user_chunk`) in `mmu.rs`, `CPACR_EL1`, `CNTKCTL_EL1` and the
   `SCTLR_EL1` EL0 bits in `mod.rs` (`init_user_registers`, checked by
@@ -426,7 +431,7 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    write and execute, overlap, entry outside text, a file shorter than its
    segment), `kernelvm`'s user mappings and walk, the pointer check (wrap,
    boundary of a page, an unmapped page in the middle, an upper-half address,
-   a read-only page as output) and `free_tree` (every frame returned once, none
+   a read-only page as output) and the release walk (every frame returned once, none
    twice).
 9. **The boot fails** if `verify_user_registers` finds `CPACR_EL1`, `CNTKCTL_EL1`,
    `MDSCR_EL1`, `PMUSERENR_EL0` or the EL0 bits of `SCTLR_EL1` other than this
@@ -480,7 +485,7 @@ The existing boots stay unchanged except for the lines this ADR adds.
 - **TCG models neither the TLB nor caches** (ADR 0019, 0033): the `tlbi` after
   every `TTBR0_EL1` write is read against the architecture, not shown by a
   boot. Instruction-cache maintenance is needed when the kernel writes
-  program text into a new page (`dc cvau`, `ic ivau`, `dsb`, `isb` before the
+  program text into a new page (`dc cvau`, `ic ialluis`, `dsb`, `isb` before the
   first run); on QEMU TCG a missing one does not fail, and the code carries the
   maintenance for the hardware it will meet.
 - **Speculative leaks (Meltdown, Spectre classes) are not mitigated**: the

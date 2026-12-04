@@ -701,6 +701,9 @@ check_user_space() {
         read -r name class iss fault <<< "$spec"
         kill="$(grep -E "^process [0-9]+ \"$name\" killed: " <<< "$lines" || true)"
         [[ "$(wc -l <<< "$kill")" -eq 1 && -n "$kill" ]] || fail "'$name' was not killed exactly once"
+        # It got as far as its act: the line it prints just before is right above the report.
+        [[ "$(grep -B1 -F "$kill" <<< "$lines" | head -n 1)" =~ ^$name\[[0-9]+\]:\ about\ to\  ]] \
+            || fail "'$name' was killed before it printed that it was about to act"
         [[ "$kill" == *"(class $class, "* ]] || fail "'$name' was killed for another reason: $kill"
         [[ "$kill" =~ \(class\ $class,\ iss\ $iss, ]] || fail "'$name' was killed with another syndrome than $iss: $kill"
         if [[ "$fault" != "-" ]]; then

@@ -2,9 +2,10 @@
 //! the scheduler. The process table, the loader of an ELF image into a new
 //! address space, and the end of a process, by its own exit or by a fault.
 //!
-//! The scheduler is the one of ADR 0037 and does not know what a process is: a
+//! The scheduler core (`sched`, ADR 0037) does not know what a process is: a
 //! program's thread is an entry of its table whose saved frame is an EL0 frame.
-//! The kernel switches the lower half with the thread (`activate`).
+//! The kernel's `threads` glue calls `activate` on every switch, so it and this
+//! module know each other (the lower half and `TPIDR_EL0` go with the thread).
 
 mod selftest;
 

@@ -307,8 +307,24 @@ const SCTLR_TSCXT: u64 = 1 << 20;
 /// Where `ID_AA64PFR1_EL1.SME` is not 0: with this bit clear EL0 traps on
 /// `TPIDR2_EL0`, which no process state holds.
 const SCTLR_ENTP2: u64 = 1 << 60;
-const SCTLR_EL0_MUST_BE_CLEAR: u64 =
-    (1 << 24) | (1 << 15) | (1 << 26) | (1 << 14) | (1 << 9) | (1 << 16) | (1 << 18);
+/// Also clear, whatever the firmware left: the pointer authentication enables
+/// (`EnIA`, `EnIB`, `EnDA`, `EnDB`), `EnRCTX` and the tag checks of EL0 (`ATA0`,
+/// `TCF0`), whose keys and tags would be shared by every process. Writing zero
+/// to a bit of a feature the CPU lacks is allowed.
+const SCTLR_EL0_MUST_BE_CLEAR: u64 = (1 << 24)
+    | (1 << 15)
+    | (1 << 26)
+    | (1 << 14)
+    | (1 << 9)
+    | (1 << 16)
+    | (1 << 18)
+    | (1 << 31)
+    | (1 << 30)
+    | (1 << 27)
+    | (1 << 13)
+    | (1 << 10)
+    | (1 << 42)
+    | (0b11 << 38);
 
 /// Sets what ADR 0039 says about FP and SIMD and the EL0 bits of the system
 /// registers. Their values are unknown after a drop from EL2 or EL3 and the
