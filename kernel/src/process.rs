@@ -61,9 +61,11 @@ pub fn counters() -> Counters {
 }
 
 /// Sets what EL0 may do and gives the lower half its shape. Once, before the
-/// first process; the boot test checks the result.
+/// first process (`spawn` does it on first use); the boot test checks the result.
 pub fn init() {
-    INITIALISED.store(true, Ordering::Relaxed);
+    if INITIALISED.swap(true, Ordering::Relaxed) {
+        return;
+    }
     arch::init_user_registers();
     mmu::enable_user_half();
     arch::verify_user_registers();
@@ -155,10 +157,7 @@ fn load(image: &[u8]) -> Result<(u64, u64), SpawnError> {
 /// Starts a process from an ELF image: it runs when the scheduler picks it. The
 /// image is copied into frames of its own, so it may be dropped.
 pub fn spawn(name: &'static str, image: &[u8]) -> Result<ThreadId, SpawnError> {
-    assert!(
-        INITIALISED.load(Ordering::Relaxed),
-        "user space: a program was started before `process::init`"
-    );
+    init();
     let (root, entry) = load(image)?;
     let id = match threads::reserve_user() {
         Ok(id) => id,

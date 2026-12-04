@@ -40,6 +40,18 @@ pub fn write(text: &str) -> i64 {
     call(WRITE, text.as_ptr() as u64, text.len() as u64)
 }
 
+/// Where the stack's pages start: eight pages end at the top of the user range
+/// (ADR 0039).
+pub const STACK_BASE: u64 = (1 << 39) - 8 * 4096;
+
+/// The stack pointer now.
+pub fn stack_pointer() -> u64 {
+    let value: u64;
+    // SAFETY: reads a register; no memory is touched.
+    unsafe { asm!("mov {}, sp", out(reg) value, options(nomem, nostack, preserves_flags)) };
+    value
+}
+
 /// Gives the processor to another program or thread; returns when it is this
 /// program's turn again.
 pub fn yield_now() {

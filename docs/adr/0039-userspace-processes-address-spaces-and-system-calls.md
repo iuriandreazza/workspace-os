@@ -77,8 +77,8 @@ threads in one process, and processes that block, are K9 and later.
   id never names a newer process.
 - A user thread **does not use its kernel stack slot**: it never runs at EL1
   except inside an exception, which runs on the exception stack and keeps its
-  state in the frame. The slot is mapped and unused, a cost of the shared table
-  that is accepted for K8 (62 processes at most: the scheduler hands out thread indexes 1 to 62).
+  state in the frame. The slot is unused (it may hold the mapped stack of an earlier kernel
+  thread), a cost of the shared table that is accepted for K8 (62 processes at most: the scheduler hands out thread indexes 1 to 62).
 - The kernel does not know users (ADR 0007): a process has no uid. K9's
   capabilities are what a process will hold.
 
@@ -131,7 +131,7 @@ threads in one process, and processes that block, are K9 and later.
   root in `TTBR0_EL1` is the empty one and the probes fault" run before the
   first process starts, and again when the boot test has ended every process.
   The audit gains the check that no leaf of the upper half has `AP[1]` set or
-  `UXN` clear (the audit already refused a user-reachable leaf; K8 adds the `UXN` check), and that every
+  `UXN` clear (the audit already refused a user-reachable leaf), and that every
   leaf of a process root is inside `USER_BASE..USER_END`.
 - Kernel pages stay mapped while EL0 runs (one `TTBR1`). Hardware that leaks
   kernel memory to EL0 by speculation (Meltdown-class) is not defended here;
@@ -399,15 +399,20 @@ phase, whose order a baton in user memory fixes, as ADR 0037's does.
    address, `write` it back after the other has run (forced by order), and print
    what they read: each reads its own. A mutant that shares one table, or that
    forgets to switch `TTBR0_EL1`, fails.
-3. **One killer per illegal act**, each a separate process, each followed by a
-   report line and then by a normal program that prints, so the kernel is seen
+3. **One killer per illegal act**, each a separate process, each ending in a
+   report line, and the run ends with a normal program that prints, so the kernel is seen
    to go on: a write to kernel text (an upper-half address), a read of a kernel
    data address, a read through the linear map of a frame, a jump to a kernel
    address, a null read, a read just below the stack (the guard), a write to its
    own text, a jump into its own stack or data (W^X), a privileged instruction
-   (`msr daifset`, `mrs` of an EL1 register), `wfi`, an FP instruction, a
+   (`mrs` of an EL1 register), `wfi`, an FP instruction, a
    misaligned `PC` (see the limits for `SP`), `brk`, an `svc` with a non-zero immediate, `msr daifset`, a read of the counter, a read of `CTR_EL0`, `dc civac`, `dc zva`, a read of the PMU's cycle counter and the debug communications channel (each trapped by an EL0 bit of `SCTLR_EL1` or `CNTKCTL_EL1`). The report names
    each reason.
+3b. **Frames come back zeroed and the console cannot be forged**: a program
+   fills its `.bss` and its stack with a pattern and exits, and the next program
+   reads its own `.bss`, the tail of a file-backed page and its stack and finds
+   zeros; a program writes a text with an embedded newline, an escape byte and
+   `0x7f`, which print as `?`, and exactly 256 bytes, which are accepted.
 4. **Syscalls that are refused do not kill**: an unknown number returns `-1`; a
    `write` with a bad pointer (null, kernel address, a range that wraps, a
    range that ends in an unmapped page) returns `-2`; a length of 257 returns `-3`;
@@ -515,7 +520,7 @@ The existing boots stay unchanged except for the lines this ADR adds.
   have, about 5000 pages. Only images embedded in the kernel are loaded, so
   nothing outside the kernel chooses the size; it is chunked before images can
   come from elsewhere.
-- **A process's thread slot holds a mapped, unused kernel stack** (above).
+- **A process's thread slot is unused and may hold the mapped stack of an earlier kernel thread** (above).
 - **A process cannot be killed from outside** in K8 (no `kill`, no
   supervisor): only its own faults and its own exit end it. K9's capabilities
   decide who may.

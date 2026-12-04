@@ -627,7 +627,7 @@ check_threads() {
 # half came back at the end.
 check_user_space() {
     local lines previous=0 number marker spec name class fault count kill wanted
-    wait_for_line "user space: 30 programs started"
+    wait_for_line "user space: 33 programs started"
     lines="$(plain_log | sed -n 's/^  kernel  .\{4\}  //p')"
     for marker in \
         "user space: EL0 locked down (FP, SIMD, counters and wfi trap, stack alignment checked), lower half of 48 bits, idle at the empty root" \
@@ -651,6 +651,14 @@ check_user_space() {
         'process 1 "refused" exited with status 0' \
         'write_span\[1\]: across two pages' \
         'process 1 "write_span" exited with status 0' \
+        'sanitised\[1\]: x?forged line?\[0m?' \
+        'sanitised\[1\]: a\{255\}a' \
+        'sanitised\[1\]: exactly 256: 256' \
+        'process 1 "sanitised" exited with status 0' \
+        'dirty\[1\]: dirtied' \
+        'process 1 "dirty" exited with status 0' \
+        'fresh\[1\]: memory is zero' \
+        'process 1 "fresh" exited with status 0' \
         "user space: 21 illegal programs killed one by one, each reported, the kernel and the next program went on" \
         'user space: 2 images refused, one that is not an ELF and one that needs more page tables than a program may have, and nothing was left behind' \
         'spinner\[1\]: released' \
@@ -658,7 +666,7 @@ check_user_space() {
         'tpidr_clean\[1\]: thread pointer clean' \
         'process 1 "tpidr_clean" exited with status 0' \
         'user space: [0-9]* preemptions of a program at EL0 by the tick, registers intact across them' \
-        'user space: 30 programs started, 9 exited, 21 killed, every frame came back ([0-9]* frames of 4096 bytes), lower half idle'; do
+        'user space: 33 programs started, 12 exited, 21 killed, every frame came back ([0-9]* frames of 4096 bytes), lower half idle'; do
         # The first program runs again after the illegal ones, to show it still works.
         wanted=1
         if [[ "$marker" == 'hello\[1\]: hello from user space' || "$marker" == 'process 1 "hello" exited with status 0' ]]; then wanted=2; fi

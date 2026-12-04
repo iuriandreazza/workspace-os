@@ -36,6 +36,9 @@ const SPINNER: (&str, &[u8]) = program!("spinner");
 const CONTEXT: (&str, &[u8]) = program!("context");
 const TPIDR_CLEAN: (&str, &[u8]) = program!("tpidr_clean");
 const WRITE_SPAN: (&str, &[u8]) = program!("write_span");
+const SANITISED: (&str, &[u8]) = program!("sanitised");
+const DIRTY: (&str, &[u8]) = program!("dirty");
+const FRESH: (&str, &[u8]) = program!("fresh");
 
 /// One program per illegal act. Each must end in a report and none may reach the
 /// line that says it survived.
@@ -196,6 +199,9 @@ pub fn selftest(mut out: impl Write) {
     wait_until("the two programs", || finished(a) && finished(b));
     run(REFUSED);
     run(WRITE_SPAN);
+    run(SANITISED);
+    run(DIRTY);
+    run(FRESH);
     let before = counters();
     for killer in KILLERS {
         run(killer);

@@ -9,6 +9,8 @@ tags: [kernel, interrupts, timer, gic, el3, safety]
 
 # ADR 0035: Interrupts: GICv2 and GICv3 read from the device tree, the virtual timer's tick, and an EL3 stand-in for firmware
 
+> **Amended by [ADR 0039](0039-userspace-processes-address-spaces-and-system-calls.md):** the tick is taken from EL0 too, through an IRQ entry of its own that shares the handler.
+
 ## Context
 
 K6 gives the kernel its first asynchronous exception: a periodic tick from the
