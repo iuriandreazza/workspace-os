@@ -815,7 +815,7 @@ an x86_64 image changes the file name and the contents.
 | Linux (reference code) | `GPL-2.0-only` | same licence; repository rules still say cite, do not copy |
 | iPXE `acpipwr.c` | GPL-2.0-or-later (or UBDL) | a reference for the `_S5_` scan |
 | Terminus font | SIL OFL 1.1 | not chosen |
-| Punk Mono (the owner's choice) | SIL OFL 1.1 text in the upstream repository `AnzenKodo/punk/mono` (`[raw]`); the Fontesk label says "Free for commercial use" | **pending**: the owner's review of OFL against GPL-2.0-only, see 3.2 |
+| Punk Mono (the owner's choice) | SIL OFL 1.1 text in the upstream repository `AnzenKodo/punk/mono` (`[raw]`); the Fontesk label says "Free for commercial use" | accepted by the owner, who judged OFL compatible with the project; not verified independently, see 3.2 |
 | GNU Unifont | GPL-2.0-or-later with font exception; also OFL 1.1 since 13.0.04 | usable under GPL-2.0 |
 | Microsoft UEFI CA | policy, not a licence: excludes GPLv3 | a Microsoft signature is out of reach for other reasons (2.2) |
 
