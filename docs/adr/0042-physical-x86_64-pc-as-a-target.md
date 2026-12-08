@@ -204,9 +204,11 @@ K9 may wait for H7 to H11 or the two interleave.
 (1) option (c); (2) ADR 0004 loses only the sentence "Physical hardware is
 not a target yet"; (3) Secure Boot off for M1; (4) Punk Mono as the font, with
 its OFL licence judged compatible by the owner; (6) "installed" for M1 may mean
-copied by hand to a stick or an ESP; (7) **K9 waits for H7 to H11**, so the
-recommended order of "Order and what runs beside what" applies without the
-interleaving alternative; (5) the reference machine is QEMU `q35` with OVMF for
+copied by hand to a stick or an ESP; (7) first answered "K9 waits for H7 to
+H11", then **revised by the owner the same day**: K9 goes on now in track K on
+aarch64 and does not wait for H7 to H11 (the owner wants the kernel able to run
+programs first and the rest after); when the H items that touch kernel files
+come in is open, see "Order and what runs beside what"; (5) the reference machine is QEMU `q35` with OVMF for
 now, so M1 on a physical PC waits until the owner names one, and H2 starts when
 there is one. The owner said the PC has a serial port or an adapter, so the
 16550 console of ADR 0013 is kept as a second console beside the framebuffer.
@@ -250,9 +252,13 @@ must start to fail on. H3, H14 and H17 start with an ADR agreed before code.
 - **Now, beside K8:** H2, H3 and H12's host part touch only documents, scripts
   and a new crate. H4 touches the gate (one writer in the tooling at a time).
   H5 and H6 touch the bootloader, `bootinfo` and new kernel files only.
-- **After K8 merges, before K9 starts (recommended):** H7, H8, H9, H10, H11, in
-  that order, because they touch `threads.rs`, `memory.rs`, `board.rs`,
-  `main.rs` and `kernelvm`. K9's ADR is a document and can be written meanwhile.
+- **H7, H8, H9, H10, H11, in that order,** because they touch `threads.rs`,
+  `memory.rs`, `board.rs`, `main.rs` and `kernelvm`. They do **not** block K9:
+  the owner decided that K9 goes on now on aarch64. **Open:** where they enter
+  relative to K9b, K10, K12 and K13, which touch some of the same files. The
+  rule of the roadmap applies (one writer per set of files, so no two of these
+  run at the same time), and the order is the owner's to set when K9 is done;
+  it is not decided here.
 - **Between H11 and H13:** H12's kernel part and the hand test.
 - **After M1:** K9 and K10 resume on aarch64 with the rule of option (c);
   K14, then H14 to H20, as their dependencies allow. M2 needs K8 to K13 as
@@ -310,6 +316,10 @@ These belong to the item named, so that this ADR reopens nothing:
 
 ## Open questions
 
+- When H7 to H11 enter relative to K9b, K10, K12 and K13 (see "Order and what
+  runs beside what"). The cost of waiting is the rework the options section
+  describes: each kernel item done on aarch64 only is later ported by H7 to H11
+  and K14.
 - Which machine, and its answers (H2). The reference class of research
   section 10.1 is a hypothesis.
 - Whether `/dev/kvm` is available on CI's standard runners (the sources do not
