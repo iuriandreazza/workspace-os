@@ -1,9 +1,9 @@
 ---
 title: "ADR 0042: A physical x86_64 PC is a target, and the order that gets the system onto one"
 type: adr
-status: proposed
+status: accepted
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-08
 tags: [architecture, x86_64, hardware, uefi, roadmap, planning, supersedes-0004]
 ---
 
@@ -11,8 +11,12 @@ tags: [architecture, x86_64, hardware, uefi, roadmap, planning, supersedes-0004]
 
 ## Status
 
-`proposed`. Nothing in this ADR is in force until the project owner accepts
-it. On acceptance, and only then:
+`accepted` on 2026-12-08 by the project owner, with option (c) and the
+answers recorded under "What the owner answered". The model of the physical PC
+is still open: until the owner names one, the reference machine is QEMU `q35`
+with OVMF and H2 does not start.
+
+Still to do, in a separate documentation pull request:
 
 - ADR 0004 gets a banner "Partly superseded by ADR 0042: the sentence
   'Physical hardware is not a target yet'". Its other decisions stand.
@@ -196,7 +200,7 @@ enrolled key, which is an H item if wanted); (4) the font and its licence (the o
 "installed" for M1 may mean copied to a stick or an ESP by hand; (7) whether
 K9 may wait for H7 to H11 or the two interleave.
 
-**What the owner answered (2026-12-08), while the ADR is still `proposed`:**
+**What the owner answered (2026-12-08), when accepting:**
 (1) option (c); (2) ADR 0004 loses only the sentence "Physical hardware is
 not a target yet"; (3) Secure Boot off for M1; (4) Punk Mono as the font, with
 its OFL licence judged compatible by the owner; (6) "installed" for M1 may mean
