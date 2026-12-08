@@ -816,7 +816,8 @@ check_ipc() {
         'ipc_cap_client\[[0-9]+\]: call with a capability: 1' \
         'ipc_cap_client\[[0-9]+\]: the moved handle is gone: -4' \
         'ipc_cap_client\[[0-9]+\]: through the moved capability: via the capability' \
-        'ipc_cap_server\[[0-9]+\]: acknowledged: ack'
+        'ipc_cap_server\[[0-9]+\]: acknowledged: ack' \
+        'ipc_cap_client\[[0-9]+\]: capability in a reply: 1'
     ipc_in_order "$section" \
         'ipc_full_server\[[0-9]+\]: table full: -11' \
         'ipc_full_client\[[0-9]+\]: call with a capability: -11'

@@ -92,7 +92,7 @@ pub struct Choice {
 /// print or block.
 pub trait Policy: Send {
     /// `ready` is never empty. `previous` is the thread that ran until now: in
-    /// `ready` unless it exited or was the idle thread. `now` is the tick count.
+    /// `ready` unless it exited, blocked or was the idle thread. `now` is the tick count.
     fn pick(&mut self, ready: &ReadySet, previous: Option<ThreadIndex>, now: u64) -> Choice;
 }
 

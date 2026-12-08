@@ -25,5 +25,7 @@ pub extern "C" fn _start() -> ! {
         &message[..length.max(0) as usize],
     );
     reply_message(b"ack", 0);
+    let (_, received) = call_endpoint(handle(0), b"again", &mut answer, 0);
+    write_number("capability in a reply: ", i64::from(received != 0));
     exit(0)
 }

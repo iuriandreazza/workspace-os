@@ -471,10 +471,11 @@ confirmed by mutation before the pull request.
 3. **Badges**: two clients with different badges get different badges at the
    server; a client that mints from a badged capability is refused; a dup keeps
    the badge.
-4. **A capability in a message**: a server sends a capability to a client, which
-   then calls through it; the capability left the server's table; a message
-   whose capability cannot be installed (full table) moves nothing and is
-   refused on both sides.
+4. **A capability in a message**: a client sends a capability in a call and the
+   server calls through it; the capability left the sender's table; a server
+   answers a call with a capability of its own. A message whose capability
+   cannot be installed (full table) moves nothing and is refused on both
+   sides: this path and `BUFFER_TOO_SMALL` are not shown by a boot program.
 5. **Blocking**: a thread blocked in `recv` is not in the ready set and takes
    no slice (its preemption count and the scheduler's run count do not move
    across several ticks while the rest of the system runs), and a `call`
