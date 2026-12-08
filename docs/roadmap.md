@@ -3,7 +3,7 @@ title: "Roadmap"
 type: roadmap
 status: active
 created: 2026-11-15
-updated: 2026-11-19
+updated: 2026-12-08
 tags: [roadmap, planning, kernel, slm, drivers]
 ---
 
@@ -42,6 +42,7 @@ listed), `later` (not designed yet).
 | P | Policy plane (purpose-trained models) | after K7 |
 | D | Drivers and packages | after K10 |
 | C | Compatibility with other systems | after K8 (done) |
+| H | A physical x86_64 PC as a target (ADR 0042) | now, beside K; when H7 to H11 enter against K9 to K13 is open (ADR 0042) |
 | T | Tooling and the gate | now, one item at a time |
 
 K is sequential: each item builds on the previous one. S and R do not touch
@@ -75,15 +76,51 @@ kernel files, so they can run in separate sessions at the same time as K.
 | K11 | Multi-core bring-up through PSCI | Four cores run threads | later |
 | K12 | Filesystem server with an in-memory filesystem | A user program creates, reads and deletes a file through the server | blocked: K10 |
 | K13 | Users and permissions in the Linux model (ADR 0007): users, groups, owner and permission bits enforced by the filesystem server, a root user with no direct login, `sudo`-style elevation for members of an administrators group, and a recovery mode from the boot menu that runs without the AI | A user is refused a file they have no permission for; an administrator gets it after confirming with their own password; a user outside the group cannot elevate; the kernel holds no notion of a user | blocked: K12 |
-| K14 | x86_64 port (ADR 0004): bootloader for x86_64 UEFI (ADR 0008), boot, serial console, exceptions, memory management and context switch behind `kernel/src/arch`, with the same gate running on both architectures | Every boot in the gate passes on aarch64 and on x86_64 | blocked: K10 |
-| K15 | x86_64 under VirtualBox and QEMU on a PC | The banner in a VirtualBox x86_64 guest, recorded by hand | blocked: K14 |
+| K14 | x86_64 parity with K8 to K10 (ADR 0042): ring 3, a `CR3` per process, `syscall` and `sysret` with a canonical-return check, IPC and capabilities, the console server for the framebuffer and the UART. The boot, console, exceptions, memory and context switch of the old K14 are H5 to H11 | Every boot of K8 to K10 passes on x86_64; the `sysret` case is reasoned from the Intel manual and run under KVM or on the machine, because TCG does not reproduce it | blocked: K10, H11 |
+| K15 | x86_64 under VirtualBox on a PC, by hand | The banner in a VirtualBox x86_64 guest, recorded by hand. Can be done any time after H5 | blocked: H5 |
 
 K10 is the point where the system is a microkernel in practice (ADR 0001).
 
-The x86_64 port waits for K10 on purpose: porting earlier would make every
-item up to K10 cost two implementations. After K14 every kernel item is done
-on both architectures. On the ARM development machine x86_64 runs emulated,
-so its gate is slower.
+The x86_64 port is split by ADR 0042 (option (c)): track H brings forward the
+minimal port up to threads (H2 to H13), and K14 is the x86_64 parity of K8 to
+K10. K9 goes on now on aarch64 and does not wait for H7 to H11; when those
+items, which touch kernel files, enter relative to K9b, K10, K12 and K13 is
+open, with the rule of one writer per set of files. On the ARM development
+machine x86_64 runs emulated, so its gate is slower.
+
+## Track H: a physical x86_64 PC
+
+Decided in [ADR 0042](adr/0042-physical-x86_64-pc-as-a-target.md); the research
+is in `docs/h1-pc-hardware-research.md`. One item is one session, one branch and
+one pull request, as in "How to run a session". H3, H14 and H17 start with an
+ADR. Milestone M1 is the system on a PC showing the banner and the boot tests
+on the screen (H13); M2 is the installed PC with a shell, files and users (H20).
+Until the owner names a physical PC, the reference machine is QEMU `q35` with
+OVMF and H13 and H20 wait. Secure Boot is off for M1. The console font is Punk
+Mono (SIL OFL 1.1). K14 and K15 are in track K.
+
+| Item | What | Done when | Status |
+|---|---|---|---|
+| H1 | Research and ADR 0042 | `docs/h1-pc-hardware-research.md` and ADR 0042 (`accepted` 2026-12-08) | done |
+| H2 | Reference machine survey: a read-only script that collects the data of research section 10.2 and redacts serial numbers and addresses, run by the owner on the machine, and the report | `scripts/pc-survey.sh` and `docs/h2-reference-machine.md` answer every row (processor, firmware, Secure Boot and how to change it, disk controller mode, serial, keyboard, ACPI tables as files). It fixes the choices that depend on the machine: serial or none, NVMe or AHCI or a mode to change, PS/2 or USB keyboard, x2APIC and TSC-deadline present. Where the captured ACPI tables may be stored (they can carry serial numbers) is the owner's decision. No gate Until a PC is named, the reference machine is QEMU `q35` with OVMF. | next (the script); the run waits for a physical PC |
+| H3 | ADR first: the x86_64 entry and build. Amends ADR 0013's "x86_64" section | ADR(s) accepted covering: the entry registers and CPU state (research section 2.1 lists what is read), the page-table rules (NX, write protect), `BootInfo` 1.1 with the framebuffer fields and the console kinds, the load address (higher-half link, physical placement chosen by the loader, not `0x40200000`), the target and toolchain (`x86_64-unknown-none`, `x86_64-unknown-uefi`, and the `code-model` question of research section 6.2), the `arch` selection, the ACPI reader (own crate against the `acpi` crate under MIT), the gate plan (`q35`, pflash, KVM probe with TCG fallback), the Secure Boot stance. The owner reads or supplies the UEFI and ACPI specifications for the points of research section 0.2. No gate | next |
+| H4 | Gate groundwork on x86_64 | CI installs `qemu-system-x86` and OVMF (the Ubuntu 24.04 file list checked), `check.sh` requires them, the toolchain file adds the two targets, a minimal x86_64 UEFI application built by the gate boots under `q35` with pflash and prints a line on the serial line; `/dev/kvm` is probed and TCG is the fallback. The time added to the gate is measured on CI and on the Mac, under TCG and under KVM where available, and written in the pull request. Gate: the boot fails if the line is missing | blocked: H3 |
+| H5 | x86_64 bootloader and kernel stub | The bootloader builds for `x86_64-unknown-uefi` and, as in K2b, leaves boot services and enters a kernel stub through the entry of H3: memory map to `BootInfo`, RSDP and GOP fields, `EM_X86_64` ELF, a PML4 made by a host-tested builder in `bootinfo` (mutation-checked), `bootinfo::handoff` accepting `ARCH_X86_64` and the 16550 console. The stub prints `booted on x86_64` on the 16550 and halts. Gate: the banner under `q35` and OVMF; the K2b-3 refusals on x86_64 (kernel missing, address busy, unknown boot-info version) end in the bootloader's messages | blocked: H3, H4 |
+| H6 | Framebuffer console | The kernel draws its log on the GOP framebuffer with Punk Mono (SIL OFL 1.1, chosen by the owner, ADR 0042), rasterised to a bitmap atlas at build time or committed with its licence text, for both 32-bit pixel layouts and the bit-mask format; a mode with no linear framebuffer is refused by name before boot services end; a failure after boot services is drawn too, not only written to a UART. Gate: one boot with `-serial none` whose `screendump` is compared with a host-side rendering of the same text | blocked: H5 |
+| H7 | `arch` selection and x86_64 exceptions | `arch/mod.rs` chooses the architecture by `cfg` (the aarch64 gate is run before and after, unchanged); on x86_64: GDT, IDT, TSS with IST stacks for `#DF` and NMI, a report of every exception with its error code, a breakpoint that resumes, a stack overflow reported with `.bss` intact. Gate: those boots on x86_64 | blocked: H5 |
+| H8 | `kernelvm` split into a neutral walker and per-architecture descriptors | Tests first. The aarch64 boots, audits and host tests are unchanged and green; the walker, `Mapper` and `audit` have no descriptor format in them; the host tests run against a second, test-only descriptor set. No x86_64 behaviour yet | next |
+| H9 | x86_64 kernel address space | A PML4 owned by the kernel with a canonical layout (new constants for the linear map, the windows and the image, per H3), NX on every data page, `CR0.WP`, a linear map and a device window, frames from `physmem`, the heap mapped. Gate: a write to code and a jump into data each end in a reported fault; the audit fails when a page maps the wrong frame or type; boots with two memory sizes and the image at two physical addresses (the x86_64 form of K4d) | blocked: H7, H8 |
+| H10 | x86_64 interrupts and the tick | The local APIC (x2APIC when present, else xAPIC mapped uncached), the legacy PICs remapped and masked, the TSC frequency from CPUID leaf 15H or calibrated against the PIT, a 100 Hz tick by TSC-deadline or periodic mode, spurious interrupts counted; a machine with no usable reference is refused by name. No ACPI needed. Gate: every x86_64 boot counts ticks and takes one with its context live; one boot per refusal; under TCG and, where present, KVM | blocked: H9 |
+| H11 | x86_64 threads (K7 parity) | The saved-state format with the x86 frame, `int`-based yield and exit, interrupt masking guard, the idle thread, thread stacks and guards; `sched/` untouched. Gate: the K7 checks (cooperative order, baton by the tick, context across a yield and a tick, stacks and guards, idle thread, a thread panic and a thread stack overflow each naming the thread) on x86_64 | blocked: H10 |
+| H12 | ACPI reader | A host-tested reader (own crate, or the `acpi` crate under MIT, as H3 decides) for RSDP, XSDT, MADT, MCFG, FADT and HPET with every refusal tested (bad checksum, truncated table, a loop through the XSDT, a table past the mapped memory), run over tables captured by H2 and over QEMU's; the kernel prints what it finds. Gate: the host tests, mutation-checked, and a `q35` boot that lists the tables | blocked: H3, H5 |
+| H13 | **M1** on the PC, by hand | The image is on a stick or an ESP as the owner decided; Secure Boot as decided; the banner and each boot-test line of H5 to H12 appear `ok` on the screen, photographed; `docs/h13-first-boot-on-a-pc.md` records the firmware, what worked, and each defect found as a new item. Not in the gate by nature, like K15 | blocked: H2, H6, H11, H12 (and a physical PC) |
+| H14 | ADR first: PCI/PCIe, device interrupts and DMA | ADR accepted: ECAM through MCFG, BAR sizing, MSI and MSI-X against the I/O APIC with MADT overrides, who may map a BAR and who may start DMA (the IOMMU question), the device capabilities K9 hands out. Then the kernel and a server enumerate the devices of `q35` and print them. Gate: the list for a fixed `q35` command line | blocked: K9, H12 |
+| H15 | NVMe server (AHCI only if H2 shows the machine needs it) | A userspace server on D1's driver API, polled, that reads and writes sectors. Gate: a `-device nvme` image is read and written through the server; a failing command is reported; killing the server does not stop the kernel; read and write by hand on the machine | blocked: H14, K10, D1 |
+| H16 | Keyboard | A PS/2 server or an xHCI and HID boot-keyboard server, as H2 says. Gate: keys sent through the QEMU monitor reach a user program. By hand on the machine | blocked: H14, K10, D1 |
+| H17 | ADR first, then a persistent filesystem on a block device | ADR accepted: the on-disk format, ownership and permission bits as ADR 0007 requires, what survives a crash. Then the K12 interface over H15's server. Gate: a file created, read and deleted survives a restart of QEMU on the same disk image; permissions persist | blocked: K12, K13, H15 |
+| H18 | Installer v0 | From the boot stick: partitions the PC's disk (GPT, ESP, system), copies bootloader, kernel and entries file, sets the first user's password (ADR 0007). Disk encryption stays in the roadmap's open items. Gate: an install onto a blank `-device nvme` image that then boots | blocked: H17, K13, H6, H16 |
+| H19 | Native shell on the console | A user program on the framebuffer and the keyboard that speaks the deterministic command syntax of ADR 0022 against the file server, enforcing ADR 0007. Whether the S5 parser can be shared is **not known** (the intent shell is host code using `std`); the item starts by finding out and otherwise writes the smallest native subset. No model. Gate: scripted keystrokes create, list and delete files and show a permission refusal for a second user | blocked: K13, H6, H16, H17 |
+| H20 | **M2** on the PC, by hand | Installed by H18 on the PC's disk and booted with the stick removed; the owner does what M2 says; `docs/h20-installed-pc.md` records it and the defects | blocked: H18, H19 |
 
 ## Track B: boot model
 
@@ -234,5 +271,6 @@ Source: [Jev (AI model)](https://en.wikipedia.org/wiki/Jev_(AI_model)).
   into the bootloader (ADR 0017).
 - Disk encryption is optional at installation (ADR 0007). It has no roadmap
   item yet: it needs a block device driver and the installer first.
-- Physical hardware: not a target yet; the system runs in QEMU and
-  VirtualBox (ADR 0004).
+- Physical hardware: a UEFI x86_64 PC is a target (ADR 0042, track H); the
+  physical machine is not named yet and until then the system runs in QEMU and
+  VirtualBox.
