@@ -138,11 +138,6 @@ pub fn write_with(prefix: &str, body: &[u8]) {
     call(WRITE, line.as_ptr() as u64, at as u64);
 }
 
-/// Writes `prefix`, the number and a line break.
-pub fn write_unsigned(prefix: &str, value: u64) {
-    write_number(prefix, value as i64);
-}
-
 /// Ends the program with `status`.
 pub fn exit(status: u64) -> ! {
     call(EXIT, status, 0);

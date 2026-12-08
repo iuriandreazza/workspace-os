@@ -42,6 +42,10 @@ struct Process {
     parked: messages::Parked,
 }
 
+// The record is moved by value when a process ends, on the exception stack of
+// 16 KiB, so it must stay small (ADR 0043: a table of 32 slots).
+const _: () = assert!(core::mem::size_of::<Process>() <= 2048);
+
 static PROCESSES: Exclusive<[Option<Process>; MAX_THREADS]> =
     Exclusive::new("the process table", [const { None }; MAX_THREADS]);
 
@@ -321,6 +325,10 @@ pub fn kill(id: ThreadId) -> bool {
     // Masked for the whole of it: a tick between taking the process and ending its
     // thread would run a thread that has no process.
     let _masked = arch::IrqGuard::new();
+    assert!(
+        id.index != threads::current_index(),
+        "a thread cannot kill its own process: it exits"
+    );
     if threads::is_finished(id) {
         return false;
     }

@@ -71,10 +71,6 @@ impl Rights {
         (bits & !u64::from(Self::ALL.0) == 0).then_some(Self(bits as u8))
     }
 
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
@@ -145,6 +141,7 @@ impl CapTable {
         }
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.in_use() == 0
     }
@@ -293,6 +290,7 @@ impl Ipc {
         self.threads[thread].wait
     }
 
+    #[cfg(test)]
     pub fn pending_of(&self, thread: ThreadIndex) -> Option<ThreadIndex> {
         self.threads[thread].pending
     }

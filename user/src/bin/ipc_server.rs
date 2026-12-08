@@ -9,7 +9,8 @@ use user_programs::{exit, handle, recv_message, reply_message, write_number, wri
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
-    let mut message = [0u8; 64];
+    // A buffer larger than any message is accepted: its capacity counts as 256.
+    let mut message = [0u8; 1024];
     let (length, badge, _) = recv_message(handle(0), &mut message);
     if length < 0 {
         write_number("error: ", length);

@@ -78,10 +78,6 @@ pub extern "C" fn _start() -> ! {
         syscall_call(own, b"x".as_ptr() as u64, 1, 0, 16, 0),
     );
     write_number(
-        "reply capacity too long: ",
-        call_endpoint(own, b"x", &mut [0u8; 257], 0).0,
-    );
-    write_number(
         "send the capability in use: ",
         call_endpoint(own, b"x", &mut answer, own).0,
     );

@@ -10,7 +10,7 @@ use ipc::{Rights, Wait};
 use kernelvm::PAGE_SIZE;
 use sched::ThreadId;
 
-use super::messages::{Grant, create_endpoint, ipc_idle, wait_of};
+use super::messages::{Grant, caps_in_use, create_endpoint, ipc_idle, wait_of};
 use super::selftest::{free_frames, program, wait_until};
 use super::{counters, finished, kill, preemptions_of, spawn_with};
 use crate::arch::mmu;
@@ -314,12 +314,17 @@ pub fn selftest(mut out: impl Write) {
     );
     assert!(ipc_idle(), "ipc: an endpoint or a wait is left");
     assert!(
+        caps_in_use() == 0,
+        "ipc: {} capability slots are left in use",
+        caps_in_use()
+    );
+    assert!(
         mmu::lower_half_is_idle(),
         "ipc: the lower half is not idle after the last program"
     );
     klog!(
         Ok,
         out,
-        "ipc: {started} programs started, {exited} exited, {killed} ended by the kernel, every frame came back ({frames_before} frames of {PAGE_SIZE} bytes), no endpoint left, lower half idle"
+        "ipc: {started} programs started, {exited} exited, {killed} ended by the kernel, every frame came back ({frames_before} frames of {PAGE_SIZE} bytes), no endpoint or capability left, lower half idle"
     );
 }

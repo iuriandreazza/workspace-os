@@ -182,7 +182,7 @@ read** and is not claimed.
   table when it spawned it, **in slots 0, 1, 2, … in order**, each with generation
   1, so the first handle is `0x100`, the second `0x101`. That order is ABI: the
   program knows its own handles. In K9 only the kernel spawns processes
-  (`process::spawn(name, image, grants)`): the gate's boot test is the
+  (`process::spawn_with(name, image, grants)`): the gate's boot test is the
   "supervisor". Spawning from userspace is K9b (below).
 - **Rights** (a bit set; an operation needs all the bits it names):
 
@@ -391,8 +391,8 @@ outputs written by the kernel when it wakes. Numbers 0-2 are K8's.
 | 4 | `cap_dup` | `x0` = handle, `x1` = rights mask | `x0` = new handle |
 | 5 | `cap_mint` | `x0` = handle, `x1` = rights mask, `x2` = badge | `x0` = new handle |
 | 6 | `cap_close` | `x0` = handle | `x0` = 0 |
-| 7 | `call` | `x0` = endpoint handle (`SEND`), `x1` = message pointer, `x2` = length, `x3` = reply buffer, `x4` = reply capacity, `x5` = handle to send (0 = none) | `x0` = reply length; `x1` = handle received with the reply (0 = none) |
-| 8 | `recv` | `x0` = endpoint handle (`RECV`), `x1` = buffer, `x2` = capacity | `x0` = message length; `x1` = badge; `x2` = handle received with the message (0 = none) |
+| 7 | `call` | `x0` = endpoint handle (`SEND`), `x1` = message pointer, `x2` = length, `x3` = reply buffer, `x4` = reply capacity (above 256 counts as 256), `x5` = handle to send (0 = none) | `x0` = reply length; `x1` = handle received with the reply (0 = none) |
+| 8 | `recv` | `x0` = endpoint handle (`RECV`), `x1` = buffer, `x2` = capacity (above 256 counts as 256) | `x0` = message length; `x1` = badge; `x2` = handle received with the message (0 = none) |
 | 9 | `reply` | `x0` = message pointer, `x1` = length, `x2` = handle to send (0 = none) | `x0` = 0 |
 
 Numbers 10-15 are reserved for K9's follow-ups and 16 and up for the kinds
@@ -449,7 +449,7 @@ kernel) is reachable with K9 plus K10's two additions; K12's with K9 plus the
 ## The gate
 
 Every boot of the gate runs the K9 test after K8's, from a kernel thread that
-starts the programs with `process::spawn(name, image, grants)` and polls
+starts the programs with `process::spawn_with(name, image, grants)` and polls
 `finished`, as K8's test does. The order of the output is fixed by the
 programs' protocol (a call and its reply), never by time. Each check is
 confirmed by mutation before the pull request.

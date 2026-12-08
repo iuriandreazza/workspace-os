@@ -5,9 +5,14 @@
 //! process's own tables, as for `write`), the saved registers of a blocked thread,
 //! and the scheduler's `block` and `wake`.
 //!
-//! Locks, always in this order: the process table, the IPC state, the
-//! scheduler. The scheduler's switch takes the process table (`activate`), so a
-//! call that blocks does it after every other lock is released.
+//! A call takes the process table, then the IPC state, then the scheduler (to
+//! complete or wake another thread). The scheduler's switch takes them the other
+//! way round (it holds the scheduler and `activate` takes the process table),
+//! so a call that blocks does it after every other lock is released. That is
+//! sound only with one core and IRQs masked, as `Exclusive` says; K11 must redo it.
+//!
+//! A buffer's capacity above `MAX_MESSAGE` is clamped to it, since no message
+//! is longer: a server may offer a page and is told no more than it can get.
 
 use core::ptr::copy_nonoverlapping;
 
@@ -70,6 +75,17 @@ pub fn create_endpoint() -> EndpointId {
 /// What the thread at `index` waits for.
 pub fn wait_of(index: ThreadIndex) -> ipc::Wait {
     IPC.with(|ipc| ipc.wait_of(index))
+}
+
+/// Capability slots in use in every process now: none once every process is gone.
+pub fn caps_in_use() -> usize {
+    PROCESSES.with(|table| {
+        table
+            .iter()
+            .flatten()
+            .map(|process| process.caps.in_use())
+            .sum()
+    })
 }
 
 /// Whether no endpoint lives and nothing waits: the state with every process gone.
@@ -315,7 +331,7 @@ pub fn call(frame: &mut TrapFrame) {
     };
     let reply = Buffer {
         pointer: frame.register(3),
-        capacity: frame.register(4),
+        capacity: frame.register(4).min(MAX_MESSAGE as u64),
     };
     // Ok: the call is delivered or queued, and the caller blocks until the reply.
     let outcome = PROCESSES.with(|table| {
@@ -374,7 +390,7 @@ pub fn recv(frame: &mut TrapFrame) {
     let handle = frame.register(0);
     let buffer = Buffer {
         pointer: frame.register(1),
-        capacity: frame.register(2),
+        capacity: frame.register(2).min(MAX_MESSAGE as u64),
     };
     let outcome = PROCESSES.with(|table| {
         IPC.with(|ipc| -> Result<Result<[u64; 3], ()>, Error> {

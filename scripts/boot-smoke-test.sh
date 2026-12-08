@@ -792,7 +792,6 @@ check_ipc() {
         'ipc_refused\[[0-9]+\]: message too long: -3' \
         'ipc_refused\[[0-9]+\]: bad pointer: -2' \
         'ipc_refused\[[0-9]+\]: bad reply buffer: -2' \
-        'ipc_refused\[[0-9]+\]: reply capacity too long: -3' \
         'ipc_refused\[[0-9]+\]: send the capability in use: -12' \
         'ipc_refused\[[0-9]+\]: mint from a badged capability: -5' \
         'ipc_refused\[[0-9]+\]: mint from an unbadged one: 1' \
@@ -852,7 +851,7 @@ check_ipc() {
 
     ticks="$(sed -n 's/^ipc: a blocked process took no slice over \([0-9]*\) ticks and woke once when called$/\1/p' <<< "$lines")"
     [[ "$ticks" =~ ^[0-9]+$ && "$ticks" -ge 5 ]] || fail "ipc: the blocked programs sat through '$ticks' ticks, expected at least 5"
-    marker='ipc: 27 programs started, 21 exited, 6 ended by the kernel, every frame came back \([0-9]* frames of 4096 bytes\), no endpoint left, lower half idle'
+    marker='ipc: 27 programs started, 21 exited, 6 ended by the kernel, every frame came back \([0-9]* frames of 4096 bytes\), no endpoint or capability left, lower half idle'
     ipc_expect "$lines" 1 "$marker"
     qemu_is_running || fail "QEMU exited after the IPC test"
     ! grep -qF "$PANIC_MARKER" "$serial_log" || fail "the kernel panicked after the IPC test"
