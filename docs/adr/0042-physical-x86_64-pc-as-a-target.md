@@ -196,6 +196,19 @@ enrolled key, which is an H item if wanted); (4) the font and its licence (the o
 "installed" for M1 may mean copied to a stick or an ESP by hand; (7) whether
 K9 may wait for H7 to H11 or the two interleave.
 
+**What the owner answered (2026-12-08), while the ADR is still `proposed`:**
+(1) option (c); (2) ADR 0004 loses only the sentence "Physical hardware is
+not a target yet"; (3) Secure Boot off for M1; (4) Punk Mono as the font, with
+its OFL licence judged compatible by the owner; (6) "installed" for M1 may mean
+copied by hand to a stick or an ESP; (7) **K9 waits for H7 to H11**, so the
+recommended order of "Order and what runs beside what" applies without the
+interleaving alternative; (5) the reference machine is QEMU `q35` with OVMF for
+now, so M1 on a physical PC waits until the owner names one, and H2 starts when
+there is one. The owner said the PC has a serial port or an adapter, so the
+16550 console of ADR 0013 is kept as a second console beside the framebuffer.
+Not yet answered: the model of the physical PC and the data research section 10
+asks for.
+
 ## Track H
 
 One item is one session, one branch and one pull request, with the rules of
