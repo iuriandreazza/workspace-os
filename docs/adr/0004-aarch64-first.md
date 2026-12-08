@@ -3,11 +3,13 @@ title: "ADR 0004: aarch64 as the first target architecture"
 type: adr
 status: accepted
 created: 2026-11-15
-updated: 2026-11-15
+updated: 2026-12-08
 tags: [architecture, aarch64, qemu]
 ---
 
 # ADR 0004: aarch64 as the first target architecture
+
+> **Partly superseded by [ADR 0042](0042-physical-x86_64-pc-as-a-target.md):** the sentence "Physical hardware is not a target yet". Its other decisions stand.
 
 ## Context
 
@@ -42,4 +44,4 @@ The system runs in virtual machines, QEMU and VirtualBox, in two steps:
 2. **x86_64 on a PC**, under VirtualBox and QEMU, after the x86_64 port
    (roadmap items K14 and K15).
 
-aarch64 stays the first architecture. Physical hardware is not a target yet.
+aarch64 stays the first architecture. A physical x86_64 PC is a target since ADR 0042.
