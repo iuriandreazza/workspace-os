@@ -13,6 +13,10 @@ use crate::ports::{
 };
 use crate::reference::Place;
 
+/// Nothing listens on port 1 of the loopback interface. A port bound and then dropped
+/// could be taken by another test before the connection, so none is made that way.
+pub const NOTHING_LISTENING: &str = "127.0.0.1:1";
+
 /// A filesystem in memory: files with sizes, places, and a set of paths the user may not touch.
 pub struct FakeHost {
     pub files: HashMap<PathBuf, u64>,
