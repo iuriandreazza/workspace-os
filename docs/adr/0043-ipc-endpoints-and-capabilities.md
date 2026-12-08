@@ -117,7 +117,7 @@ read** and is not claimed.
 - **One call at a time per thread, one caller at a time per server thread.**
   A server thread that has received a call must `reply` before it receives
   again (`recv` with a call pending returns `BUSY`): the pending caller is a
-  slot in the server's process record, not a queue, and it is what authorises
+  slot in the IPC state of the server's thread (`ipc` crate), not a queue, and it is what authorises
   `reply`. No reply capability is created. Servers with concurrency need
   several threads in one process, which is a later item (below).
 - **A `call` that cannot be delivered is not queued silently**: it blocks until
@@ -163,10 +163,11 @@ read** and is not claimed.
 - **Kernel representation.** A capability is an entry in the **capability table
   of one process**: a static array of 32 slots, inside the process record
   (`kernel/src/process.rs`). A slot holds `{object, rights, badge,
-  generation}`. `object` is a kind and an index plus the **object's own
+  generation}`. `object` is an endpoint id: an index plus the **object's own
   generation**, so a capability to an endpoint that was freed and reused is
-  dead, not an alias. K9 has one kind, `Endpoint`; the enum and the checks are
-  the extension point for the kinds K10, P2 and P3 add (below).
+  dead, not an alias. K9 has one kind, implicit (`Capability` names an
+  `EndpointId`); the kinds K10, P2 and P3 add turn `object` into a tagged
+  value and add the kind check (below).
 - **What the process sees.** A **handle**, a `u64`: the slot index in the low
   8 bits and the slot's **generation** above them. The generation starts at 1
   and **increases each time the slot is freed**, so handle 0 is never valid and
@@ -241,13 +242,15 @@ read** and is not claimed.
   1. the index is below 32 and the slot is in use (`BAD_HANDLE`);
   2. the generation matches (`BAD_HANDLE`: a stale handle is not told apart from
      an invented one, so the error says nothing about what once existed);
-  3. the object is live and of the kind the call needs (`BAD_HANDLE`);
+  3. the object is live (`BAD_HANDLE`; from K10 also: of the kind the call needs);
   4. the rights the call needs are all present (`NO_RIGHT`);
   5. then the call's own arguments and user pointers (K8's walk, `BAD_POINTER`,
      `TOO_LONG`).
 
   Steps 1-4 are one function of the table (`Ipc::check` in the `ipc` crate, host-tested), used
-  by every call that takes a handle, so no call can skip one.
+  by every call that needs a right or a live object. `cap_close` and the move
+  of a capability in a message use only the table's slot and generation
+  (steps 1 and 2): they need no right.
 
 ### How a server ties a capability to a user (ADR 0007)
 
@@ -350,8 +353,8 @@ tables do not need to change:
 - K9 has no `process_spawn`, `kill` or `wait` **system call**. In K9 the kernel starts every
   process, with its capabilities, and the kernel's own threads observe
   `process::finished`, as now.
-- K9b adds a `Process` kind to the capability table (K9's table already carries
-  the kind), with rights `KILL` and `WAIT`. A program that spawns another
+- K9b adds a `Process` kind to the capability table (K9's table has one implicit
+  kind), with rights `KILL` and `WAIT`. A program that spawns another
   receives such a capability for the child (and only for it), and
   `process_spawn(image, grants)` itself needs a `Spawner` capability: who may
   create processes is a capability, not an ambient right. Zircon's job
@@ -365,8 +368,8 @@ tables do not need to change:
 ADR 0039 said K9 "will need the process table's index to mean a thread of this
 process". It does not: K9 keeps **one thread per process**, so the table stays
 indexed by thread-table index, and a process now also carries its capability
-table and its IPC state (the pending caller). All IPC state that is per thread
-(blocked on what) is in the same record because the thread is unique. Several
+table, while the IPC state per thread (blocked on what, the pending caller) is
+in the `ipc` crate, indexed by the same thread index. Several
 threads in one process, which concurrent servers need, are a later item with
 its own ADR, and that is when the capability table moves from "the record of
 the thread" to "the record of the process shared by its threads". Until then
@@ -478,9 +481,9 @@ confirmed by mutation before the pull request.
    sides (`ipc_full_server`, `ipc_full_client`); `BUFFER_TOO_SMALL` is not
    shown by a boot program.
 5. **Blocking**: a thread blocked in `recv` is not in the ready set and takes
-   no slice (its preemption count and the scheduler's run count do not move
+   no slice (its preemption count and the scheduler's `blocks` counter do not move
    across several ticks while the rest of the system runs), and a `call`
-   wakes it exactly once; the policy never names a blocked thread
+   wakes it, which the scheduler asserts can happen only once; the policy never names a blocked thread
    (`sched` host test over every state).
 6. **Death** (a blocked program is ended by the boot test's `process::kill`): (a) a server that dies while a caller waits for its reply wakes the
    caller with `PEER_DIED`; (b) a caller that dies while queued leaves the

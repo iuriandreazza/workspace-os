@@ -310,9 +310,9 @@ impl Ipc {
         (endpoint.live && endpoint.generation == id.generation).then_some(endpoint)
     }
 
-    /// Steps 1 to 4 of ADR 0043, the same for every call that takes a handle: the
-    /// slot and its generation, a live endpoint, the rights. Nothing else in the
-    /// kernel looks a capability up.
+    /// Steps 1 to 4 of ADR 0043, the same for every call that needs a right: the
+    /// slot and its generation, a live endpoint, the rights. `cap_close` and the
+    /// move of a capability in a message use only the slot and generation.
     pub fn check(
         &self,
         table: &CapTable,
