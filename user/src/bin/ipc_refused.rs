@@ -7,8 +7,8 @@
 #![no_main]
 
 use user_programs::{
-    ALL_RIGHTS, DUPLICATE, MINT, RECEIVE, SEND, TRANSFER, call_endpoint, cap_close, cap_dup,
-    cap_mint, endpoint_create, exit, handle, recv_message, reply_message, write, write_number,
+    ALL_RIGHTS, SEND, call_endpoint, cap_close, cap_dup, cap_mint, endpoint_create, exit, handle,
+    recv_message, reply_message, write, write_number,
 };
 
 #[unsafe(no_mangle)]
@@ -95,7 +95,6 @@ pub extern "C" fn _start() -> ! {
     }
     write_number("endpoints created before the quota: ", created);
     write_number("endpoint quota: ", endpoint_create());
-    let _ = (DUPLICATE, MINT, RECEIVE, TRANSFER);
     write("done\n");
     exit(0)
 }

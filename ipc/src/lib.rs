@@ -3,7 +3,9 @@
 //! No architecture code, no `unsafe` and no memory of the user: the capability
 //! table of a process, the pool of endpoints, who waits on what, and what a
 //! death changes. The kernel moves the bytes and the registers and calls this
-//! crate for every decision, so each rule is tested on the host.
+//! crate for the decisions on tables, waits and deaths, tested on the host; the
+//! rights reduction and the move of a message are the kernel's, shown by the
+//! boot test.
 
 #![no_std]
 

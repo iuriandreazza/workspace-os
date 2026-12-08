@@ -758,7 +758,7 @@ ipc_in_order() {
 # leaves the other side running; a blocked process takes no slice and wakes once.
 check_ipc() {
     local lines section marker ticks
-    wait_for_line "ipc: 27 programs started"
+    wait_for_line "no endpoint or capability left, lower half idle"
     lines="$(plain_log | sed -n 's/^  kernel  .\{4\}  //p')"
 
     section="$(ipc_section "$lines" "user space: 33 programs started" "ipc: a message and its reply, with the server first and with the client first")"

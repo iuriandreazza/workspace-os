@@ -52,23 +52,15 @@ fn finish_all(ids: &[ThreadId]) {
     wait_until("the programs", || ids.iter().all(|&id| finished(id)));
 }
 
-fn server_rights() -> Rights {
-    Rights::RECV
-}
-
-fn client_rights() -> Rights {
-    Rights::SEND
-}
-
 /// A message and its reply, whichever of the two starts first.
 fn ping() {
     let endpoint = create_endpoint();
-    let server = start(SERVER, &[grant(endpoint, server_rights(), 0)]);
-    let client = start(CLIENT, &[grant(endpoint, client_rights(), 7)]);
+    let server = start(SERVER, &[grant(endpoint, Rights::RECV, 0)]);
+    let client = start(CLIENT, &[grant(endpoint, Rights::SEND, 7)]);
     finish_all(&[server, client]);
     let endpoint = create_endpoint();
-    let client = start(CLIENT, &[grant(endpoint, client_rights(), 7)]);
-    let server = start(SERVER, &[grant(endpoint, server_rights(), 0)]);
+    let client = start(CLIENT, &[grant(endpoint, Rights::SEND, 7)]);
+    let server = start(SERVER, &[grant(endpoint, Rights::RECV, 0)]);
     finish_all(&[server, client]);
 }
 

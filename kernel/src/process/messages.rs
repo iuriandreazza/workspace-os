@@ -238,13 +238,9 @@ fn finish(thread: ThreadIndex, registers: &[u64]) {
     threads::wake(thread);
 }
 
-fn current_index() -> ThreadIndex {
-    threads::current_index()
-}
-
 /// `endpoint_create()`: a capability with every right.
 pub fn endpoint_create(frame: &mut TrapFrame) {
-    let me = current_index();
+    let me = threads::current_index();
     let result = PROCESSES.with(|table| {
         let process = table[me].as_mut().expect("a process");
         if !process.caps.has_space() {
@@ -274,7 +270,7 @@ pub fn endpoint_create(frame: &mut TrapFrame) {
 /// for the same endpoint with the rights `mask` allows of the source's. A mint
 /// sets the badge, and only an unbadged capability may be minted from.
 pub fn derive(frame: &mut TrapFrame, mint: bool) {
-    let me = current_index();
+    let me = threads::current_index();
     let (handle, mask) = (Handle(frame.register(0)), frame.register(1));
     let badge = if mint { frame.register(2) } else { 0 };
     let result = PROCESSES.with(|table| {
@@ -304,7 +300,7 @@ pub fn derive(frame: &mut TrapFrame, mint: bool) {
 
 /// `cap_close(handle)`.
 pub fn close(frame: &mut TrapFrame) {
-    let me = current_index();
+    let me = threads::current_index();
     let handle = Handle(frame.register(0));
     let result = PROCESSES.with(|table| {
         let process = table[me].as_mut().expect("a process");
@@ -322,7 +318,7 @@ pub fn close(frame: &mut TrapFrame) {
 
 /// `call(endpoint, message, length, reply buffer, capacity, handle to send)`.
 pub fn call(frame: &mut TrapFrame) {
-    let me = current_index();
+    let me = threads::current_index();
     let handle = frame.register(0);
     let message = Message {
         pointer: frame.register(1),
@@ -386,7 +382,7 @@ pub fn call(frame: &mut TrapFrame) {
 /// `recv(endpoint, buffer, capacity)`: results in `x0` (length), `x1` (badge) and
 /// `x2` (the handle received, or 0).
 pub fn recv(frame: &mut TrapFrame) {
-    let me = current_index();
+    let me = threads::current_index();
     let handle = frame.register(0);
     let buffer = Buffer {
         pointer: frame.register(1),
@@ -440,7 +436,7 @@ pub fn recv(frame: &mut TrapFrame) {
 
 /// `reply(message, length, handle to send)`: answers the call received last.
 pub fn reply(frame: &mut TrapFrame) {
-    let me = current_index();
+    let me = threads::current_index();
     let message = Message {
         pointer: frame.register(0),
         length: frame.register(1),

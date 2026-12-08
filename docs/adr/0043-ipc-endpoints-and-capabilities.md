@@ -246,7 +246,7 @@ read** and is not claimed.
   5. then the call's own arguments and user pointers (K8's walk, `BAD_POINTER`,
      `TOO_LONG`).
 
-  Steps 1-4 are one function of the table (`caps` crate, host-tested), used
+  Steps 1-4 are one function of the table (`Ipc::check` in the `ipc` crate, host-tested), used
   by every call that takes a handle, so no call can skip one.
 
 ### How a server ties a capability to a user (ADR 0007)
@@ -492,10 +492,11 @@ confirmed by mutation before the pull request.
    and capability slots in use are 0.
 8. **Host tests** (`ipc` and `sched` crates): every row of the death table over
    the state machine, the capability table's checks in their order and the
-   generation, rights reduction, badge rules, move atomicity on failure, queue
-   order and bounds, the new `Core::block` and `wake` over every state and
+   generation, queue order and bounds, the new `Core::block` and `wake` over every state and
    stale ids, and a property test that no state sequence leaves an endpoint
-   count wrong.
+   count wrong. Rights reduction, the badge rules and the all-or-nothing move
+   of a message live in the kernel (`process/messages.rs`) and are shown by the
+   boot test only (`ipc_refused`, `ipc_badge`, the transfer programs).
 9. **Existing boots unchanged**, except for the lines this ADR adds; the
    `grep` patterns work in the BSD grep of macOS and GNU grep.
 
@@ -530,14 +531,23 @@ reply buffer.
 ## Known limits
 
 - **A call blocks forever if the server never replies and lives**, and the
-  caller cannot be killed from outside until K9b. Two processes that wait for
+  caller cannot be killed from outside by a user program until K9b (the kernel's
+  `process::kill` can). A process that calls an endpoint only it receives on,
+  or receives on one only it sends to, blocks itself the same way. Two processes that wait for
   each other leave the system idle with every thread blocked; the kernel does
   not detect the cycle (the gate's driver thread is always ready, so the boot
   test cannot show a hang).
+- **`recv` fails with `DEAD` while no `SEND` holder exists.** A server spawned
+  with only `RECV` must not run before its clients hold `SEND`: the spawner
+  grants `SEND` before the server's first `recv` (K9's boot test does, with
+  the tick stopped; K10 must keep the order).
+- **`spawn_with` takes endpoints the caller created**: if it fails, an endpoint
+  that no capability names yet stays in the pool. The only caller is the boot
+  test, which panics on a failed spawn; K9b's spawn must free them.
 - **The handle is not secret** (above): its protection is the table. A process
   that learns another's handle values gains nothing.
 - **Ambient `endpoint_create`** with a quota of 4 per process and 64 in total:
-  62 processes can exhaust the pool, which is a denial of service among
+  16 processes can exhaust the pool, which is a denial of service among
   processes the kernel starts anyway until K9b makes spawning a capability.
 - **One capability per message and 256 bytes**; no shared memory.
 - **No priority inheritance**: a server runs when the policy picks it, not
@@ -547,7 +557,7 @@ reply buffer.
 - **One core**: queues and tables rely on IRQs masked (`Exclusive`); K11
   replaces that with everything else.
 - **`ThreadId` generation** protects a wake against a reused thread entry; the
-  endpoint and slot generations are 32 and 56 bits and wrap after 2^32
+  endpoint and slot generations are 32 and 32 bits and wrap after 2^32
   reuses of one endpoint, which the boot cannot reach.
 - Not verified from a source: what seL4 does with a thread blocked on a deleted
   endpoint, Zircon's peer-closed behaviour, and everything about L4. The death
@@ -604,8 +614,8 @@ reply buffer.
 | An `Endpoint factory` capability for creation | Every call needs a capability | A bootstrap capability and a table of who has it, before any server exists to decide |
 | `process_spawn` in K9 | The criterion could be shown by a user program starting another | A spawn capability, a kill and a wait: three more things for the review; the criterion needs none |
 
-## Open questions for the user
+## Open questions
 
-None blocks this ADR. The three the user may want to change before accepting:
-the ambient `endpoint_create` with a quota, **moving** rather than copying a
+None. The user accepted the ADR with the three choices that were open: the
+ambient `endpoint_create` with a quota, **moving** rather than copying a
 capability in a message, and leaving kill, wait and spawn to K9b.
