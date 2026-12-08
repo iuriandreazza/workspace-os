@@ -475,7 +475,8 @@ confirmed by mutation before the pull request.
    server calls through it; the capability left the sender's table; a server
    answers a call with a capability of its own. A message whose capability
    cannot be installed (full table) moves nothing and is refused on both
-   sides: this path and `BUFFER_TOO_SMALL` are not shown by a boot program.
+   sides (`ipc_full_server`, `ipc_full_client`); `BUFFER_TOO_SMALL` is not
+   shown by a boot program.
 5. **Blocking**: a thread blocked in `recv` is not in the ready set and takes
    no slice (its preemption count and the scheduler's run count do not move
    across several ticks while the rest of the system runs), and a `call`
@@ -497,7 +498,7 @@ confirmed by mutation before the pull request.
    stale ids, and a property test that no state sequence leaves an endpoint
    count wrong. Rights reduction, the badge rules and the all-or-nothing move
    of a message live in the kernel (`process/messages.rs`) and are shown by the
-   boot test only (`ipc_refused`, `ipc_badge`, the transfer programs).
+   boot test only (`ipc_refused`, `ipc_badge_server`, `ipc_badge_dup`, `ipc_badge_mint`, the transfer programs).
 9. **Existing boots unchanged**, except for the lines this ADR adds; the
    `grep` patterns work in the BSD grep of macOS and GNU grep.
 
