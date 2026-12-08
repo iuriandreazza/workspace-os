@@ -722,6 +722,142 @@ check_user_space() {
     ! grep -qF "$PANIC_MARKER" "$serial_log" || fail "the kernel panicked after the user programs"
 }
 
+# ipc_section LINES FROM TO: the lines of LINES between the line that starts with
+# FROM and the one that starts with TO (neither included).
+ipc_section() {
+    awk -v from="$2" -v to="$3" 'index($0, from) == 1 { on = 1; next } index($0, to) == 1 { on = 0 } on' <<< "$1"
+}
+
+# ipc_expect LINES COUNT REGEX: exactly COUNT whole lines match REGEX.
+ipc_expect() {
+    local count
+    count="$(grep -cE "^$3\$" <<< "$1" || true)"
+    [[ "$count" -eq "$2" ]] || fail "ipc: '$3' seen $count times, expected $2"
+}
+
+# ipc_in_order LINES REGEX...: the first line that matches each REGEX is after the
+# first line that matches the one before it, and every one is there.
+ipc_in_order() {
+    local lines="$1" previous=0 regex number
+    shift
+    for regex in "$@"; do
+        number="$(grep -nE "^$regex\$" <<< "$lines" | head -n 1 | cut -d: -f1 || true)"
+        [[ -n "$number" ]] || fail "ipc: '$regex' not seen"
+        [[ "$number" -gt "$previous" ]] || fail "ipc: '$regex' came out of order"
+        previous="$number"
+    done
+}
+
+# check_ipc: the IPC and capability boot test (ADR 0043) ran and reported it. The
+# order of the lines is the protocol's, not the host's speed: a call waits for
+# its reply, and the kernel ends a process only after it has seen the process
+# reach the state the case needs. A message and its reply with either side
+# started first; every refusal returns its error and the program goes on; the
+# badge reaches the server as granted, copied or minted; a capability in a message
+# leaves the sender, and a full table refuses it without moving it; each death
+# leaves the other side running; a blocked process takes no slice and wakes once.
+check_ipc() {
+    local lines section marker ticks
+    wait_for_line "ipc: 27 programs started"
+    lines="$(plain_log | sed -n 's/^  kernel  .\{4\}  //p')"
+
+    section="$(ipc_section "$lines" "user space: 33 programs started" "ipc: a message and its reply, with the server first and with the client first")"
+    ipc_expect "$section" 2 'ipc_server\[[0-9]+\]: got ping'
+    ipc_expect "$section" 2 'ipc_server\[[0-9]+\]: badge: 7'
+    ipc_expect "$section" 2 'ipc_server\[[0-9]+\]: recv while a call is pending: -9'
+    ipc_expect "$section" 2 'ipc_client\[[0-9]+\]: reply pong'
+    ipc_expect "$section" 4 'process [0-9]+ "ipc_(server|client)" exited with status 0'
+    # The message comes before its reply, with the client or the server first.
+    [[ "$(grep -E 'got ping|reply pong' <<< "$section" | sed 's/^[^:]*: //' | tr '\n' ',')" == "got ping,reply pong,got ping,reply pong," ]] \
+        || fail "ipc: the messages and replies did not alternate"
+
+    section="$(ipc_section "$lines" "ipc: a message and its reply, with the server first and with the client first" "ipc: every call without the right capability was refused and the program went on")"
+    ipc_in_order "$section" \
+        'ipc_refused\[[0-9]+\]: no capability: -4' \
+        'ipc_refused\[[0-9]+\]: empty slot: -4' \
+        'ipc_refused\[[0-9]+\]: forged handle: -4' \
+        'ipc_refused\[[0-9]+\]: closed: 0' \
+        'ipc_refused\[[0-9]+\]: stale handle: -4' \
+        'ipc_refused\[[0-9]+\]: slot reused: 1' \
+        'ipc_refused\[[0-9]+\]: stale after reuse: -4' \
+        'ipc_refused\[[0-9]+\]: wrong generation: -4' \
+        'ipc_refused\[[0-9]+\]: call without SEND: -5' \
+        'ipc_refused\[[0-9]+\]: recv without RECV: -5' \
+        'ipc_refused\[[0-9]+\]: dup without DUP: -5' \
+        'ipc_refused\[[0-9]+\]: send without TRANSFER: -5' \
+        'ipc_refused\[[0-9]+\]: dup keeps its rights: 1' \
+        'ipc_refused\[[0-9]+\]: dup does not add RECV: -5' \
+        'ipc_refused\[[0-9]+\]: undefined right: -12' \
+        'ipc_refused\[[0-9]+\]: reply without a caller: -8' \
+        'ipc_refused\[[0-9]+\]: message too long: -3' \
+        'ipc_refused\[[0-9]+\]: bad pointer: -2' \
+        'ipc_refused\[[0-9]+\]: bad reply buffer: -2' \
+        'ipc_refused\[[0-9]+\]: reply capacity too long: -3' \
+        'ipc_refused\[[0-9]+\]: send the capability in use: -12' \
+        'ipc_refused\[[0-9]+\]: mint from a badged capability: -5' \
+        'ipc_refused\[[0-9]+\]: mint from an unbadged one: 1' \
+        'ipc_refused\[[0-9]+\]: endpoints created before the quota: 4' \
+        'ipc_refused\[[0-9]+\]: endpoint quota: -11' \
+        'ipc_refused\[[0-9]+\]: done' \
+        'process [0-9]+ "ipc_refused" exited with status 0'
+    # Nothing in it was killed or faulted: every refusal was an error returned.
+    ! grep -q ' killed' <<< "$section" || fail "ipc: a refused call killed the program"
+
+    section="$(ipc_section "$lines" "ipc: every call without the right capability was refused and the program went on" "ipc: the badge reached the server as granted, copied and minted")"
+    ipc_in_order "$section" \
+        'ipc_badge_server\[[0-9]+\]: badge: 11' \
+        'ipc_badge_server\[[0-9]+\]: message: copied' \
+        'ipc_badge_server\[[0-9]+\]: badge: 22' \
+        'ipc_badge_server\[[0-9]+\]: message: minted'
+    ipc_expect "$section" 2 'ipc_badge_server\[[0-9]+\]: badge: [0-9]+'
+
+    section="$(ipc_section "$lines" "ipc: the badge reached the server as granted, copied and minted" "ipc: a capability moved in a message, and a full table refused one without moving it")"
+    ipc_in_order "$section" \
+        'ipc_cap_server\[[0-9]+\]: received a capability: 1' \
+        'ipc_cap_client\[[0-9]+\]: call with a capability: 1' \
+        'ipc_cap_client\[[0-9]+\]: the moved handle is gone: -4' \
+        'ipc_cap_client\[[0-9]+\]: through the moved capability: via the capability' \
+        'ipc_cap_server\[[0-9]+\]: acknowledged: ack'
+    ipc_in_order "$section" \
+        'ipc_full_server\[[0-9]+\]: table full: -11' \
+        'ipc_full_client\[[0-9]+\]: call with a capability: -11'
+    ipc_expect "$section" 1 'ipc_full_client\[[0-9]+\]: capability still held: 0'
+    ipc_expect "$section" 1 'ipc_full_server\[[0-9]+\]: recv into a full table: -11'
+
+    section="$(ipc_section "$lines" "ipc: a capability moved in a message, and a full table refused one without moving it" "ipc: five deaths, each left the other side and the kernel running")"
+    ipc_in_order "$section" \
+        'process [0-9]+ "ipc_server_slow" killed by the kernel' \
+        'ipc_client\[[0-9]+\]: error: -7' \
+        'ipc_server_slow\[[0-9]+\]: reply after the caller died: -8' \
+        'ipc_server_late\[[0-9]+\]: got ping' \
+        'ipc_client\[[0-9]+\]: reply pong' \
+        'process [0-9]+ "ipc_server_late" killed by the kernel' \
+        'ipc_client\[[0-9]+\]: error: -6' \
+        'process [0-9]+ "ipc_idle" killed by the kernel' \
+        'ipc_server\[[0-9]+\]: error: -6'
+    ipc_expect "$section" 2 'process [0-9]+ "ipc_client" killed by the kernel'
+    ipc_expect "$section" 1 'ipc_server_slow\[[0-9]+\]: got ping'
+    ipc_expect "$section" 2 'ipc_client\[[0-9]+\]: error: -6'
+    ipc_expect "$section" 1 'ipc_client\[[0-9]+\]: error: -7'
+    ipc_expect "$section" 1 'ipc_server_late\[[0-9]+\]: got ping'
+    ipc_expect "$section" 5 'process [0-9]+ "ipc_[a-z_]*" killed by the kernel'
+
+    section="$(ipc_section "$lines" "ipc: five deaths, each left the other side and the kernel running" "ipc: a blocked process took no slice")"
+    ipc_in_order "$section" \
+        'process [0-9]+ "ipc_idle" killed by the kernel' \
+        'ipc_gated_client\[[0-9]+\]: gate: -6' \
+        'ipc_server\[[0-9]+\]: got ping' \
+        'ipc_gated_client\[[0-9]+\]: reply pong'
+    ipc_expect "$section" 1 'ipc_server\[[0-9]+\]: got ping'
+
+    ticks="$(sed -n 's/^ipc: a blocked process took no slice over \([0-9]*\) ticks and woke once when called$/\1/p' <<< "$lines")"
+    [[ "$ticks" =~ ^[0-9]+$ && "$ticks" -ge 5 ]] || fail "ipc: the blocked programs sat through '$ticks' ticks, expected at least 5"
+    marker='ipc: 27 programs started, 21 exited, 6 ended by the kernel, every frame came back \([0-9]* frames of 4096 bytes\), no endpoint left, lower half idle'
+    ipc_expect "$lines" 1 "$marker"
+    qemu_is_running || fail "QEMU exited after the IPC test"
+    ! grep -qF "$PANIC_MARKER" "$serial_log" || fail "the kernel panicked after the IPC test"
+}
+
 # check_boot NAME QEMU_IMAGE_ARGS...
 check_boot() {
     set_gic_version "$@"
@@ -750,6 +886,7 @@ check_boot() {
     if [[ "$*" == *secure=on* ]]; then check_interrupts monitor "$@"; else check_interrupts "" "$@"; fi
     check_threads
     check_user_space
+    check_ipc
 
     stop_qemu
     echo "PASS ($boot_name): kernel booted and stayed up"
@@ -1097,6 +1234,7 @@ check_uefi_boot() {
     check_interrupts "" "${@:6}"
     check_threads
     check_user_space
+    check_ipc
 
     BOOT_TIMEOUT_SECONDS=10
     stop_qemu

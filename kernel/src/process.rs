@@ -7,12 +7,15 @@
 //! The kernel's `threads` glue calls `activate` on every switch, so it and this
 //! module know each other (the lower half and `TPIDR_EL0` go with the thread).
 
+pub mod messages;
+mod messages_selftest;
 mod selftest;
 
 use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bootinfo::elf::{self, ElfError, UserRange};
+use ipc::CapTable;
 use kernelvm::{PAGE_SIZE, Permissions, USER_BASE, USER_END, USER_STACK};
 use sched::{MAX_THREADS, ThreadId, ThreadIndex};
 
@@ -21,6 +24,8 @@ use crate::exclusive::Exclusive;
 use crate::log::klog;
 use crate::{board, heap, threads};
 
+pub use messages::Grant;
+pub use messages_selftest::selftest as messages_selftest;
 pub use selftest::selftest;
 
 struct Process {
@@ -31,6 +36,10 @@ struct Process {
     thread_pointer: u64,
     /// Times a tick took this process off the core while it ran at EL0.
     preemptions: u64,
+    /// What it may do to endpoints (ADR 0043).
+    caps: CapTable,
+    /// The arguments of the call it is blocked in, for the thread that completes it.
+    parked: messages::Parked,
 }
 
 static PROCESSES: Exclusive<[Option<Process>; MAX_THREADS]> =
@@ -163,6 +172,21 @@ fn load(image: &[u8]) -> Result<(u64, u64), SpawnError> {
 /// Starts a process from an ELF image: it runs when the scheduler picks it. The
 /// image is copied into frames of its own, so it may be dropped.
 pub fn spawn(name: &'static str, image: &[u8]) -> Result<ThreadId, SpawnError> {
+    spawn_with(name, image, &[])
+}
+
+/// `spawn` with capabilities in the first slots of the new process's table, in
+/// order (ADR 0043: the handles `0x100`, `0x101`, ...). Only the kernel can do
+/// this in K9. The endpoints must outlive the gap before the process holds them.
+pub fn spawn_with(
+    name: &'static str,
+    image: &[u8],
+    grants: &[Grant],
+) -> Result<ThreadId, SpawnError> {
+    assert!(
+        grants.len() <= ipc::MAX_SLOTS,
+        "more capabilities granted than a table holds"
+    );
     init();
     let (root, entry) = load(image)?;
     let id = match threads::reserve_user() {
@@ -178,7 +202,10 @@ pub fn spawn(name: &'static str, image: &[u8]) -> Result<ThreadId, SpawnError> {
             name,
             thread_pointer: 0,
             preemptions: 0,
-        })
+            caps: CapTable::new(),
+            parked: messages::Parked::None,
+        });
+        messages::grant(table[id.index].as_mut().expect("just inserted"), grants);
     });
     STARTED.fetch_add(1, Ordering::Relaxed);
     threads::start_user(id, TrapFrame::new_user(entry, USER_END));
@@ -223,7 +250,8 @@ pub fn current() -> (u64, &'static str, ThreadIndex) {
 /// Ends the running process: the thread ends and `frame` becomes the next
 /// thread's, the lower half moves to the next thread's, and only then are the
 /// process's frames given back, so no walk can reach a freed table.
-fn end_current(frame: &mut TrapFrame, process: Process) {
+fn end_current(frame: &mut TrapFrame, mut process: Process) {
+    messages::process_ended(threads::current_index(), &mut process.caps);
     threads::end_current(frame);
     release(process.root);
 }
@@ -283,4 +311,33 @@ pub fn preemptions_of(id: ThreadId) -> u64 {
             .as_ref()
             .map_or(0, |process| process.preemptions)
     })
+}
+
+/// Ends the process of thread `id` from outside, which only kernel code can do in
+/// K9 (ADR 0043): it leaves every queue and pending slot, its capabilities close
+/// (waking what that wakes), its thread ends, and only then are its frames freed.
+/// False when `id` is not a process any more.
+pub fn kill(id: ThreadId) -> bool {
+    // Masked for the whole of it: a tick between taking the process and ending its
+    // thread would run a thread that has no process.
+    let _masked = arch::IrqGuard::new();
+    if threads::is_finished(id) {
+        return false;
+    }
+    let Some(mut process) = PROCESSES.with(|table| table[id.index].take()) else {
+        return false;
+    };
+    let mut console = board::console();
+    klog!(
+        Info,
+        console,
+        "process {} \"{}\" killed by the kernel",
+        id.index,
+        process.name
+    );
+    messages::process_ended(id.index, &mut process.caps);
+    threads::terminate(id).expect("the victim of a kill is a thread that is not running");
+    KILLED.fetch_add(1, Ordering::Relaxed);
+    release(process.root);
+    true
 }

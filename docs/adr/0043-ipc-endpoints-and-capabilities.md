@@ -1,7 +1,7 @@
 ---
 title: "ADR 0043: IPC and capabilities: synchronous endpoints, a per-process capability table, badges, and a blocked state in the scheduler"
 type: adr
-status: proposed
+status: accepted
 created: 2026-12-08
 updated: 2026-12-08
 tags: [kernel, ipc, capabilities, scheduler, userspace, security]
@@ -306,7 +306,7 @@ and the count of blocked threads**, a field added when that record is built
 (P2), with no change to `pick`.
 
 **What the kernel keeps outside `sched`.** Which endpoint a thread waits on,
-and why (queue, reply), is the IPC state in `kernel/src/ipc.rs` and a new
+and why (queue, reply), is the IPC state in `kernel/src/process/messages.rs` and the
 `ipc` crate (host-tested: endpoint pool, queues, capability table and the
 state machine of the rendezvous), not the scheduler's: `sched` knows
 blocked/not blocked and nothing about endpoints (ADR 0002: the scheduler is

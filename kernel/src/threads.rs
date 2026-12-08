@@ -235,6 +235,50 @@ pub fn end_current(frame: &mut TrapFrame) {
     });
 }
 
+/// The running thread waits for something the kernel completes (ADR 0043): its
+/// frame is saved, another thread's is loaded into `frame`, and the thread is not
+/// ready again until `wake`. Called with IRQs masked by a system call handler.
+pub fn block_from(frame: &mut TrapFrame) {
+    SCHEDULER.with(|scheduler| {
+        let Scheduler { core, policy, .. } = &mut *scheduler;
+        let policy = policy
+            .as_mut()
+            .expect("a thread blocked before the scheduler started");
+        let switch = core.block(policy.as_mut(), crate::interrupts::ticks());
+        apply(scheduler, switch, frame);
+    });
+}
+
+/// Makes the blocked thread at `index` ready. It runs when the policy picks it.
+pub fn wake(index: ThreadIndex) {
+    SCHEDULER.with(|scheduler| {
+        let id = scheduler.core.id_of(index);
+        assert!(scheduler.core.wake(id), "woke a thread that just ended");
+    });
+}
+
+/// Edits the saved frame of a thread that is not running: how the kernel
+/// completes the system call of a blocked thread (ADR 0043).
+pub fn with_frame<R>(index: ThreadIndex, edit: impl FnOnce(&mut TrapFrame) -> R) -> R {
+    SCHEDULER.with(|scheduler| {
+        assert!(
+            scheduler.core.current().index != index,
+            "the frame of the running thread is not in the table"
+        );
+        edit(&mut scheduler.frames[index])
+    })
+}
+
+/// Whether the thread `id` is blocked now.
+pub fn is_blocked(id: ThreadId) -> bool {
+    SCHEDULER.with(|scheduler| scheduler.core.is_blocked(id))
+}
+
+/// Ends a thread that is not running (ADR 0043).
+pub fn terminate(id: ThreadId) -> Result<(), sched::TerminateError> {
+    SCHEDULER.with(|scheduler| scheduler.core.terminate(id))
+}
+
 /// The SVCs the threads use. True when `immediate` was one of them; anything
 /// else is not handled here.
 pub fn handle_svc(immediate: u64, frame: &mut TrapFrame) -> bool {

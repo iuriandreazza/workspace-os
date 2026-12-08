@@ -282,6 +282,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipc"
+version = "0.1.0"
+dependencies = [
+ "sched",
+]
+
+[[package]]
 name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -314,6 +321,7 @@ dependencies = [
  "bootinfo",
  "devicetree",
  "giclayout",
+ "ipc",
  "kernelheap",
  "kernelvm",
  "physmem",

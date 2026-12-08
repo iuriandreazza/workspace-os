@@ -138,6 +138,9 @@ enum State {
     Reserved,
     Ready,
     Running,
+    /// Waiting for something the kernel completes (ADR 0043): not in the ready
+    /// set, so the policy cannot pick it and it takes no slice.
+    Blocked,
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +155,7 @@ enum Cause {
     Preempted,
     Yielded,
     Exited,
+    Blocked,
 }
 
 /// Which context the kernel saves and which it loads.
@@ -168,8 +172,23 @@ pub struct Counters {
     pub preemptions: u64,
     pub yields: u64,
     pub exits: u64,
+    /// Times a running thread blocked (ADR 0043).
+    pub blocks: u64,
     /// Answers of the policy the core did not accept.
     pub refused: u64,
+}
+
+/// Why `Core::terminate` refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminateError {
+    /// The entry was reused since the handle was made.
+    Stale,
+    /// The running thread ends itself with `exit`.
+    Running,
+    /// The idle thread never ends.
+    Idle,
+    /// The entry is free or reserved: there is no thread to end.
+    NotLive,
 }
 
 pub struct Core {
@@ -200,6 +219,7 @@ impl Core {
                 preemptions: 0,
                 yields: 0,
                 exits: 0,
+                blocks: 0,
                 refused: 0,
             },
         }
@@ -256,6 +276,18 @@ impl Core {
         entry.generation == id.generation && entry.state == State::Reserved
     }
 
+    /// The handle of the thread now at `index`, for a kernel that tracks threads
+    /// by index and needs a `ThreadId` to name one.
+    pub fn id_of(&self, index: ThreadIndex) -> ThreadId {
+        self.id(index)
+    }
+
+    /// Whether `id` names a thread that is blocked now.
+    pub fn is_blocked(&self, id: ThreadId) -> bool {
+        let entry = &self.threads[id.index];
+        entry.generation == id.generation && entry.state == State::Blocked
+    }
+
     /// Whether the thread ended (or never existed): a handle kept after the
     /// entry was reused is finished too.
     pub fn is_finished(&self, id: ThreadId) -> bool {
@@ -285,6 +317,55 @@ impl Core {
             .expect("an exiting thread is always replaced")
     }
 
+    /// The running thread waits for something: it is not made ready again until
+    /// `wake`, and another thread (the idle thread if none is ready) runs.
+    pub fn block(&mut self, policy: &mut dyn Policy, now: u64) -> Switch {
+        assert!(self.current != IDLE, "the idle thread does not block");
+        self.reschedule(policy, now, Cause::Blocked)
+            .expect("a blocking thread is always replaced")
+    }
+
+    /// Makes a blocked thread ready. It does not switch: the thread runs when the
+    /// policy picks it, so a wakeup never preempts. Returns false for a stale
+    /// `id` (the thread ended and its entry was reused); waking a thread that is
+    /// not blocked is a kernel bug.
+    pub fn wake(&mut self, id: ThreadId) -> bool {
+        if self.threads[id.index].generation != id.generation {
+            return false;
+        }
+        assert!(
+            self.threads[id.index].state == State::Blocked,
+            "woke a thread that is not blocked"
+        );
+        self.threads[id.index].state = State::Ready;
+        self.ready.insert(id.index);
+        true
+    }
+
+    /// Ends a thread that is not running: `Ready` or `Blocked`. Its entry is freed
+    /// and its generation increases, as in `exit`.
+    pub fn terminate(&mut self, id: ThreadId) -> Result<(), TerminateError> {
+        if self.threads[id.index].generation != id.generation {
+            return Err(TerminateError::Stale);
+        }
+        if id.index == IDLE {
+            return Err(TerminateError::Idle);
+        }
+        if id.index == self.current {
+            return Err(TerminateError::Running);
+        }
+        let entry = &mut self.threads[id.index];
+        match entry.state {
+            State::Ready | State::Blocked => {}
+            State::Free | State::Reserved | State::Running => return Err(TerminateError::NotLive),
+        }
+        entry.state = State::Free;
+        entry.generation = entry.generation.wrapping_add(1);
+        self.ready.remove(id.index);
+        self.counters.exits += 1;
+        Ok(())
+    }
+
     fn reschedule(&mut self, policy: &mut dyn Policy, now: u64, cause: Cause) -> Option<Switch> {
         let leaving = self.current;
         let previous = Some(leaving);
@@ -295,6 +376,7 @@ impl Core {
                 entry.generation = entry.generation.wrapping_add(1);
                 self.counters.exits += 1;
             }
+            Cause::Blocked => self.threads[leaving].state = State::Blocked,
             _ if leaving != IDLE => {
                 self.threads[leaving].state = State::Ready;
                 self.ready.insert(leaving);
@@ -320,6 +402,7 @@ impl Core {
         match cause {
             Cause::Preempted => self.counters.preemptions += 1,
             Cause::Yielded => self.counters.yields += 1,
+            Cause::Blocked => self.counters.blocks += 1,
             Cause::Exited => {}
         }
         Some(Switch {

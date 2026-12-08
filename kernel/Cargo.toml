@@ -14,6 +14,7 @@ giclayout = { path = "../giclayout" }
 kernelheap = { path = "../kernelheap" }
 kernelvm = { path = "../kernelvm" }
 physmem = { path = "../physmem" }
+ipc = { path = "../ipc" }
 sched = { path = "../sched" }
 
 # Each feature makes the kernel raise an exception nothing handles, so the boot
