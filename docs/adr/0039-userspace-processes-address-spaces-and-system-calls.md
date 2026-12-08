@@ -9,6 +9,8 @@ tags: [kernel, userspace, el0, mmu, syscall, scheduler, safety]
 
 # ADR 0039: Userspace: processes with their own lower half, a system call ABI, and a fault from EL0 that kills only the process
 
+> **Amended by [ADR 0043](0043-ipc-endpoints-and-capabilities.md):** blocking exists from K9, system calls 3 to 9 are added, and `process::kill` is kernel-only.
+
 ## Context
 
 K8 runs the first code below EL1. The criterion is two sentences: a user

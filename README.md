@@ -40,7 +40,14 @@ Programs run at EL0, each in an address space of its own, and reach the kernel t
 system call and kills, one by one, programs that make an illegal access, while the kernel
 and the next program go on.
 
-Next milestone: IPC and capabilities (K9). The full plan is in [docs/roadmap.md](docs/roadmap.md).
+Programs talk through synchronous endpoints and hold capabilities (ADR 0043, `ipc/`): a
+call waits for its reply, every call that takes a handle is checked against the process's own
+capability table (slot, generation, rights), a badge tells a server which capability a call came
+through, and a blocked thread is not ready and takes no slice. Every boot of the gate runs two
+programs that exchange a message, the refusals, a capability sent in a message, and the
+death of either side.
+
+Next milestone: the UART driver in a userspace server (K10). The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Requirements
 

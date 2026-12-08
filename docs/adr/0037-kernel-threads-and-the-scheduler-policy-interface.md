@@ -9,6 +9,8 @@ tags: [kernel, scheduler, threads, policy, interrupts, safety]
 
 # ADR 0037: Kernel threads, one saved-state format for every switch, and a narrow interface for the scheduling policy
 
+> **Amended by [ADR 0043](0043-ipc-endpoints-and-capabilities.md):** the scheduler core has a `Blocked` state (`block`, `wake`, `terminate`); the `Policy` trait is unchanged, but `previous` in `pick` may now be a thread that blocked and is not in the ready set.
+
 > **Amended by [ADR 0039](0039-userspace-processes-address-spaces-and-system-calls.md):** the heap's lock, `Locked`, is now `Exclusive` (`kernel/src/exclusive.rs`); a thread may be a process, and the switch also moves `TTBR0_EL1` and `TPIDR_EL0` (`process::activate`).
 
 ## Context

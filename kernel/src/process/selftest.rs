@@ -28,6 +28,8 @@ macro_rules! program {
     };
 }
 
+pub(super) use program;
+
 const HELLO: (&str, &[u8]) = program!("hello");
 const SPACE_A: (&str, &[u8]) = program!("space_a");
 const SPACE_B: (&str, &[u8]) = program!("space_b");
@@ -77,12 +79,12 @@ const PHASE_LIMIT_SECONDS: u64 = 10;
 /// Preemptions of a program at EL0 the test waits to see before it releases it.
 const PREEMPTIONS_WANTED: u64 = 2;
 
-fn start((name, image): (&'static str, &[u8])) -> ThreadId {
+pub(super) fn start((name, image): (&'static str, &[u8])) -> ThreadId {
     spawn(name, image).unwrap_or_else(|error| panic!("user space: {name}: {error}"))
 }
 
 /// Yields until `done` holds, or the phase's time is up.
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = interrupts::deadline_in_seconds(PHASE_LIMIT_SECONDS);
     while !done() {
         assert!(
@@ -114,7 +116,7 @@ fn poke(id: ThreadId, address: u64, byte: u8) {
     assert!(done, "user space: nothing was written");
 }
 
-fn free_frames() -> usize {
+pub(super) fn free_frames() -> usize {
     heap::with_frames(|frames| frames.free_frames())
 }
 

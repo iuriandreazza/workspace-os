@@ -231,6 +231,7 @@ pub extern "C" fn kernel_main(
     interrupts::selftest(&mut console, &wiring, entered_at_el3 == 1);
     threads::selftest(&mut console);
     process::selftest(&mut console);
+    process::messages_selftest(&mut console);
     #[cfg(feature = "selftest-heap-exhaustion")]
     heap::exhaust(&mut console);
 

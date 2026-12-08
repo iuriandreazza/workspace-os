@@ -11,6 +11,13 @@ use crate::{board, process, threads};
 pub const EXIT: u64 = 0;
 pub const WRITE: u64 = 1;
 pub const YIELD: u64 = 2;
+pub const ENDPOINT_CREATE: u64 = 3;
+pub const CAP_DUP: u64 = 4;
+pub const CAP_MINT: u64 = 5;
+pub const CAP_CLOSE: u64 = 6;
+pub const CALL: u64 = 7;
+pub const RECV: u64 = 8;
+pub const REPLY: u64 = 9;
 
 pub const UNKNOWN_CALL: i64 = -1;
 pub const BAD_POINTER: i64 = -2;
@@ -29,6 +36,15 @@ pub fn handle(frame: &mut TrapFrame) {
             frame.set_register(0, 0);
             return threads::yield_from(frame);
         }
+        // These write their own results: some return in `x1` and `x2` too, and a
+        // call that blocks returns when it wakes (ADR 0043).
+        ENDPOINT_CREATE => return process::messages::endpoint_create(frame),
+        CAP_DUP => return process::messages::derive(frame, false),
+        CAP_MINT => return process::messages::derive(frame, true),
+        CAP_CLOSE => return process::messages::close(frame),
+        CALL => return process::messages::call(frame),
+        RECV => return process::messages::recv(frame),
+        REPLY => return process::messages::reply(frame),
         _ => UNKNOWN_CALL,
     };
     frame.set_register(0, result as u64);

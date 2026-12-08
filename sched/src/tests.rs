@@ -253,3 +253,162 @@ fn the_idle_thread_does_not_exit() {
     core.exit(&mut RoundRobin::default(), 0);
     core.exit(&mut RoundRobin::default(), 0);
 }
+
+#[test]
+fn a_blocked_thread_is_not_ready_and_is_never_picked() {
+    struct Spy(usize);
+    impl Policy for Spy {
+        fn pick(&mut self, ready: &ReadySet, _: Option<ThreadIndex>, _: u64) -> Choice {
+            self.0 += 1;
+            Choice {
+                thread: ready.first().unwrap(),
+                slice_ticks: 1,
+            }
+        }
+    }
+    let mut core = Core::new();
+    let ids = spawn(&mut core, 2);
+    let (first, second) = (ids[0].unwrap(), ids[1].unwrap());
+    // The boot thread blocks: the first thread runs, and the boot thread is in no set.
+    let switch = core.block(&mut RoundRobin::default(), 0);
+    assert_eq!(
+        switch,
+        Switch {
+            from: Some(0),
+            to: first.index
+        }
+    );
+    assert!(!core.ready().contains(0));
+    assert_eq!(core.counters().blocks, 1);
+    // However often the others yield and are preempted, thread 0 is never chosen.
+    let mut spy = Spy(0);
+    for _ in 0..20 {
+        core.yield_now(&mut spy, 0);
+        assert_ne!(core.current().index, 0);
+        core.on_tick(&mut spy, 0);
+        assert_ne!(core.current().index, 0);
+    }
+    assert!(core.ready().contains(first.index) || core.ready().contains(second.index));
+}
+
+#[test]
+fn a_blocked_thread_takes_no_slice_and_a_wake_does_not_switch() {
+    let mut core = Core::new();
+    let ids = spawn(&mut core, 1);
+    let worker = ids[0].unwrap();
+    let boot = core.current();
+    core.block(&mut RoundRobin::default(), 0);
+    assert_eq!(core.current(), worker);
+    assert!(core.is_blocked(boot));
+    assert!(core.wake(boot));
+    // Woken, but the worker still has the core and its slice.
+    assert_eq!(core.current(), worker);
+    assert!(core.ready().contains(0));
+    assert!(!core.is_blocked(boot));
+    let switch = core.yield_now(&mut RoundRobin::default(), 0).unwrap();
+    assert_eq!(switch.to, 0);
+}
+
+#[test]
+fn when_every_thread_is_blocked_the_idle_thread_runs() {
+    let mut core = Core::new();
+    let switch = core.block(&mut RoundRobin::default(), 0);
+    assert_eq!(
+        switch,
+        Switch {
+            from: Some(0),
+            to: IDLE
+        }
+    );
+    assert!(core.ready().is_empty());
+    assert!(core.wake(core.id_of(0)));
+}
+
+#[test]
+fn waking_a_stale_id_is_refused() {
+    let mut core = Core::new();
+    let ids = spawn(&mut core, 1);
+    let worker = ids[0].unwrap();
+    core.yield_now(&mut RoundRobin::default(), 0);
+    core.block(&mut RoundRobin::default(), 0);
+    // The worker blocked; end it and reuse its entry.
+    core.terminate(worker).unwrap();
+    let again = core.reserve().unwrap();
+    core.start(again);
+    assert!(!core.wake(worker));
+    assert!(!core.is_blocked(again));
+}
+
+#[test]
+#[should_panic(expected = "not blocked")]
+fn waking_a_thread_that_is_not_blocked_is_a_bug() {
+    let mut core = Core::new();
+    let ids = spawn(&mut core, 1);
+    core.wake(ids[0].unwrap());
+}
+
+#[test]
+#[should_panic(expected = "idle thread does not block")]
+fn the_idle_thread_does_not_block() {
+    let mut core = Core::new();
+    core.exit(&mut RoundRobin::default(), 0);
+    core.block(&mut RoundRobin::default(), 0);
+}
+
+#[test]
+fn terminate_frees_a_ready_or_blocked_thread_and_refuses_the_rest() {
+    let mut core = Core::new();
+    let ids = spawn(&mut core, 3);
+    let (ready, blocked, running) = (ids[0].unwrap(), ids[1].unwrap(), ids[2].unwrap());
+    // Thread 1 runs and blocks; thread 2 runs.
+    core.yield_now(&mut RoundRobin::default(), 0);
+    assert_eq!(core.current(), ready);
+    core.block(&mut RoundRobin::default(), 0);
+    // `ready` is blocked now; swap roles for the checks: terminate it blocked.
+    assert_eq!(core.terminate(ready), Ok(()));
+    assert!(core.is_finished(ready));
+    assert_eq!(core.terminate(ready), Err(TerminateError::Stale));
+    // The running thread and the idle thread are refused.
+    let current = core.current();
+    assert_eq!(core.terminate(current), Err(TerminateError::Running));
+    assert_eq!(core.terminate(core.id_of(IDLE)), Err(TerminateError::Idle));
+    // A ready thread is removed from the ready set.
+    let other = if current == blocked { running } else { blocked };
+    assert!(core.ready().contains(other.index) || core.ready().contains(0));
+    let target = if core.ready().contains(other.index) {
+        other
+    } else {
+        core.id_of(0)
+    };
+    assert_eq!(core.terminate(target), Ok(()));
+    assert!(!core.ready().contains(target.index));
+    // A free entry has no thread to end.
+    let free = core.id_of(30);
+    assert_eq!(core.terminate(free), Err(TerminateError::NotLive));
+    // A reserved one neither.
+    let reserved = core.reserve().unwrap();
+    assert_eq!(core.terminate(reserved), Err(TerminateError::NotLive));
+}
+
+#[test]
+fn a_terminated_thread_is_never_picked_again() {
+    let mut core = Core::new();
+    let ids = spawn(&mut core, 2);
+    let victim = ids[0].unwrap();
+    core.terminate(victim).unwrap();
+    for _ in 0..10 {
+        core.yield_now(&mut RoundRobin::default(), 0);
+        assert_ne!(core.current().index, victim.index);
+    }
+}
+
+#[test]
+fn a_wake_does_not_shorten_the_running_threads_slice() {
+    let mut core = Core::new();
+    spawn(&mut core, 1);
+    core.block(&mut RoundRobin::default(), 0);
+    // The worker has a fresh slice of two ticks; waking thread 0 changes nothing for it.
+    assert!(core.wake(core.id_of(0)));
+    assert_eq!(core.on_tick(&mut RoundRobin::default(), 0), None);
+    assert!(core.on_tick(&mut RoundRobin::default(), 0).is_some());
+}
