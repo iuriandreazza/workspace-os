@@ -288,3 +288,185 @@ pub fn memory_attributes(address: usize) -> Option<u8> {
     // Bit 0 is F: the translation aborted.
     (par & 1 == 0).then_some((par >> 56) as u8)
 }
+
+// ---- What EL0 may do (ADR 0039) -------------------------------------------
+
+/// `SCTLR_EL1` bits that decide what EL0 may do without a trap: `SA0` is the
+/// stack alignment check at EL0 and must be set; the rest must be clear. `E0E`
+/// is big-endian EL0 data, `UCT` and `UCI` and `DZE` let EL0 read `CTR_EL0`,
+/// run cache maintenance and `dc zva`, `UMA` lets EL0 change DAIF, and `nTWI`
+/// and `nTWE` clear make `wfi` and `wfe` at EL0 trap.
+const SCTLR_SA0: u64 = 1 << 4;
+/// `MDSCR_EL1.TDCC`: with it set EL0 traps on the debug communications channel
+/// (`DBGDTR_EL0`), a register no process state holds and one process could use to
+/// hand a value to another.
+const MDSCR_TDCC: u64 = 1 << 12;
+/// Where `SCXTNUM_EL0` exists (`ID_AA64PFR0_EL1.CSV2` 2 or more, or 1 with `CSV2_frac` 2), with this
+/// bit set EL0 traps on it, so it cannot carry a value between processes.
+const SCTLR_TSCXT: u64 = 1 << 20;
+/// Where `ID_AA64PFR1_EL1.SME` is not 0: with this bit clear EL0 traps on
+/// `TPIDR2_EL0`, which no process state holds.
+const SCTLR_ENTP2: u64 = 1 << 60;
+/// Also clear, whatever the firmware left: the pointer authentication enables
+/// (`EnIA`, `EnIB`, `EnDA`, `EnDB`), `EnRCTX` and the tag checks of EL0 (`ATA0`,
+/// `TCF0`), whose keys and tags would be shared by every process. Writing zero
+/// to a bit of a feature the CPU lacks is allowed.
+const SCTLR_EL0_MUST_BE_CLEAR: u64 = (1 << 24)
+    | (1 << 15)
+    | (1 << 26)
+    | (1 << 14)
+    | (1 << 9)
+    | (1 << 16)
+    | (1 << 18)
+    | (1 << 31)
+    | (1 << 30)
+    | (1 << 27)
+    | (1 << 13)
+    | (1 << 10)
+    | (1 << 42)
+    | (0b11 << 38);
+
+/// Sets what ADR 0039 says about FP and SIMD and the EL0 bits of the system
+/// registers. Their values are unknown after a drop from EL2 or EL3 and the
+/// firmware's on the bootloader path, so nothing is inherited.
+pub fn init_user_registers() {
+    let sctlr = user_sctlr(system_control());
+    // SAFETY: `CPACR_EL1` zero traps FP, SIMD and SVE at every level (the kernel
+    // is soft-float and uses none); `CNTKCTL_EL1` zero keeps EL0 away from the
+    // counter and the timers; the `SCTLR_EL1` change touches only the bits named
+    // above and keeps the MMU, the caches and `WXN` as they are.
+    unsafe {
+        asm!(
+            "msr cpacr_el1, xzr",
+            "msr cntkctl_el1, xzr",
+            "msr tpidrro_el0, xzr",
+            "msr sctlr_el1, {sctlr}",
+            "mrs {scratch}, mdscr_el1",
+            "orr {scratch}, {scratch}, {tdcc}",
+            "msr mdscr_el1, {scratch}",
+            "isb",
+            sctlr = in(reg) sctlr,
+            scratch = out(reg) _,
+            tdcc = const MDSCR_TDCC,
+            options(nostack)
+        );
+    }
+    if has_pmu() {
+        // SAFETY: the register exists where `has_pmu` says so; zero keeps EL0 away
+        // from the event counters and the cycle counter.
+        unsafe {
+            asm!(
+                "msr pmuserenr_el0, xzr",
+                options(nomem, nostack, preserves_flags)
+            )
+        };
+    }
+}
+
+/// What `SCTLR_EL1` holds once EL0 is locked down, from `current`.
+fn user_sctlr(current: u64) -> u64 {
+    let mut sctlr = (current | SCTLR_SA0) & !SCTLR_EL0_MUST_BE_CLEAR;
+    // FEAT_CSV2_2, or FEAT_CSV2_1p2 (CSV2 is 1 and CSV2_frac is 2).
+    let csv2 = id_field(IdRegister::Pfr0, 56);
+    if csv2 >= 2 || (csv2 == 1 && id_field(IdRegister::Pfr1, 32) == 2) {
+        sctlr |= SCTLR_TSCXT;
+    }
+    if id_field(IdRegister::Pfr1, 24) != 0 {
+        sctlr &= !SCTLR_ENTP2;
+    }
+    sctlr
+}
+
+enum IdRegister {
+    Pfr0,
+    Pfr1,
+}
+
+/// A four-bit field of an ID register, from bit `shift`.
+fn id_field(register: IdRegister, shift: u32) -> u64 {
+    let value: u64;
+    // SAFETY: reading an ID register has no side effects.
+    unsafe {
+        match register {
+            IdRegister::Pfr0 => {
+                asm!("mrs {}, id_aa64pfr0_el1", out(reg) value, options(nomem, nostack, preserves_flags))
+            }
+            IdRegister::Pfr1 => {
+                asm!("mrs {}, id_aa64pfr1_el1", out(reg) value, options(nomem, nostack, preserves_flags))
+            }
+        }
+    }
+    (value >> shift) & 0xf
+}
+
+/// `ID_AA64DFR0_EL1.PMUVer`: 0 is no PMU, 0xf an implementation-defined one that
+/// has no `PMUSERENR_EL0` to rely on.
+fn has_pmu() -> bool {
+    let debug_features: u64;
+    // SAFETY: reading an ID register has no side effects.
+    unsafe {
+        asm!("mrs {}, id_aa64dfr0_el1", out(reg) debug_features, options(nomem, nostack, preserves_flags))
+    };
+    !matches!((debug_features >> 8) & 0xf, 0 | 0xf)
+}
+
+/// `TPIDR_EL0`: EL0 writes it freely and the exception frame does not hold it, so
+/// the scheduler's switch moves it between processes (ADR 0039).
+pub fn thread_pointer() -> u64 {
+    let value: u64;
+    // SAFETY: reading `TPIDR_EL0` has no side effects.
+    unsafe { asm!("mrs {}, tpidr_el0", out(reg) value, options(nomem, nostack, preserves_flags)) };
+    value
+}
+
+pub fn set_thread_pointer(value: u64) {
+    // SAFETY: `TPIDR_EL0` is only read by EL0 and by the switch above; the kernel
+    // does not use it.
+    unsafe { asm!("msr tpidr_el0, {}", in(reg) value, options(nomem, nostack, preserves_flags)) };
+}
+
+/// Panics unless the registers `init_user_registers` set read back as set.
+pub fn verify_user_registers() {
+    let (cpacr, cntkctl): (u64, u64);
+    // SAFETY: reading system registers has no side effects.
+    unsafe {
+        asm!("mrs {}, cpacr_el1", out(reg) cpacr, options(nomem, nostack, preserves_flags));
+        asm!("mrs {}, cntkctl_el1", out(reg) cntkctl, options(nomem, nostack, preserves_flags));
+    }
+    let sctlr = system_control();
+    assert!(
+        cpacr == 0,
+        "user space: CPACR_EL1 is {cpacr:#x}: FP, SIMD or SVE do not trap"
+    );
+    assert!(
+        cntkctl == 0,
+        "user space: CNTKCTL_EL1 is {cntkctl:#x}: EL0 can reach the counter or a timer"
+    );
+    if has_pmu() {
+        let pmuserenr: u64;
+        // SAFETY: reading `PMUSERENR_EL0` has no side effects.
+        unsafe {
+            asm!("mrs {}, pmuserenr_el0", out(reg) pmuserenr, options(nomem, nostack, preserves_flags))
+        };
+        assert!(
+            pmuserenr == 0,
+            "user space: PMUSERENR_EL0 is {pmuserenr:#x}: EL0 can reach the performance counters"
+        );
+    }
+    let mdscr: u64;
+    // SAFETY: reading `MDSCR_EL1` has no side effects.
+    unsafe { asm!("mrs {}, mdscr_el1", out(reg) mdscr, options(nomem, nostack, preserves_flags)) };
+    assert!(
+        mdscr & MDSCR_TDCC != 0,
+        "user space: MDSCR_EL1 is {mdscr:#x}: EL0 can reach the debug communications channel"
+    );
+    assert!(
+        user_sctlr(sctlr) == sctlr,
+        "user space: SCTLR_EL1 is {sctlr:#x}, not {:#x}: EL0 can reach SCXTNUM_EL0 or TPIDR2_EL0",
+        user_sctlr(sctlr)
+    );
+    assert!(
+        sctlr & SCTLR_SA0 != 0 && sctlr & SCTLR_EL0_MUST_BE_CLEAR == 0,
+        "user space: SCTLR_EL1 is {sctlr:#x}: EL0 can do more than ADR 0039 allows"
+    );
+}

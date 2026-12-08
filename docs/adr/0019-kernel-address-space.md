@@ -9,6 +9,8 @@ tags: [kernel, memory, mmu, aarch64, security]
 
 # ADR 0019: Kernel address space, higher-half and write-xor-execute
 
+> **Amended by [ADR 0039](0039-userspace-processes-address-spaces-and-system-calls.md):** what EL0 may reach: the per-process lower half and its user leaves; the kernel's leaves stay unreachable and the audit enforces it.
+
 > **Partly superseded by [ADR 0033](0033-linear-map-and-virtual-pointers.md):** the 39-bit regime, the kept lower window, the plan not to reclaim boot memory, the linear map at `KERNEL_OFFSET` and the limit on memory above 512 GiB.
 
 ## Context

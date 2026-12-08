@@ -616,6 +616,112 @@ check_threads() {
     ! grep -qF "$PANIC_MARKER" "$serial_log" || fail "the kernel panicked while the idle thread ran"
 }
 
+# check_user_space: the user-space boot test (ADR 0039) ran and reported it. The
+# programs that finish by themselves print in a fixed order, and the order of the
+# lines is the check: a program prints through a system call, two programs read
+# their own cell at the same address and see their own value, every refused call
+# returns its error and the program goes on, and each of the illegal programs is
+# killed for the reason it must be killed for, alone, with the next one running
+# after it. The spinner is released once the tick has taken it off the core, and
+# the program that checks its registers once the tick has taken it off the core
+# too, so they end in that order. Frames and the lower half came back at the end.
+check_user_space() {
+    local lines previous=0 number marker spec name class fault count kill wanted
+    wait_for_line "user space: 33 programs started"
+    lines="$(plain_log | sed -n 's/^  kernel  .\{4\}  //p')"
+    for marker in \
+        "user space: EL0 locked down (FP, SIMD, counters and wfi trap, stack alignment checked), lower half of 48 bits, idle at the empty root" \
+        'hello\[1\]: hello from user space' \
+        'process 1 "hello" exited with status 0' \
+        'space_a\[1\]: cell reads 43690' \
+        'process 1 "space_a" exited with status 0' \
+        'space_b\[2\]: cell reads 48059' \
+        'process 2 "space_b" exited with status 0' \
+        'refused\[1\]: unknown call: -1' \
+        'refused\[1\]: null pointer: -2' \
+        'refused\[1\]: kernel address: -2' \
+        'refused\[1\]: linear map address: -2' \
+        'refused\[1\]: wrapping range: -2' \
+        'refused\[1\]: past the user range: -2' \
+        'refused\[1\]: unmapped page: -2' \
+        'refused\[1\]: into an unmapped page: -2' \
+        'refused\[1\]: too long: -3' \
+        'refused\[1\]: nothing: 0' \
+        'refused\[1\]: a line: 7' \
+        'process 1 "refused" exited with status 0' \
+        'write_span\[1\]: across two pages' \
+        'process 1 "write_span" exited with status 0' \
+        'sanitised\[1\]: x?forged line?\[0m?' \
+        'sanitised\[1\]: a\{255\}a' \
+        'sanitised\[1\]: exactly 256: 256' \
+        'process 1 "sanitised" exited with status 0' \
+        'dirty\[1\]: dirtied' \
+        'process 1 "dirty" exited with status 0' \
+        'fresh\[1\]: memory is zero' \
+        'process 1 "fresh" exited with status 0' \
+        "user space: 21 illegal programs killed one by one, each reported, the kernel and the next program went on" \
+        'user space: 2 images refused, one that is not an ELF and one that needs more page tables than a program may have, and nothing was left behind' \
+        'spinner\[1\]: released' \
+        "context\[2\]: context intact" \
+        'tpidr_clean\[1\]: thread pointer clean' \
+        'process 1 "tpidr_clean" exited with status 0' \
+        'user space: [0-9]* preemptions of a program at EL0 by the tick, registers intact across them' \
+        'user space: 33 programs started, 12 exited, 21 killed, every frame came back ([0-9]* frames of 4096 bytes), lower half idle'; do
+        # The first program runs again after the illegal ones, to show it still works.
+        wanted=1
+        if [[ "$marker" == 'hello\[1\]: hello from user space' || "$marker" == 'process 1 "hello" exited with status 0' ]]; then wanted=2; fi
+        [[ "$(grep -c "^$marker\$" <<< "$lines" || true)" -eq "$wanted" ]] || fail "'$marker' not seen $wanted times as a whole line"
+        number="$(grep -n "^$marker\$" <<< "$lines" | head -n 1 | cut -d: -f1)"
+        [[ "$number" -gt "$previous" ]] || fail "'$marker' came out of order"
+        previous="$number"
+    done
+    count="$(sed -n 's/^user space: \([0-9]*\) preemptions of a program at EL0 by the tick, registers intact across them$/\1/p' <<< "$lines")"
+    [[ "$count" =~ ^[0-9]+$ && "$count" -ge 4 ]] || fail "the tick took a program off the core '$count' times, expected at least 4 (two for each of the two programs)"
+    # Nothing a program prints after its illegal act may appear: it never got to.
+    ! grep -q 'SURVIVED' <<< "$lines" || fail "an illegal program went on after the act that had to kill it"
+    # Each illegal program: the exception class, the syndrome's fault status (a
+    # permission fault where a page is there and refuses, a translation fault where
+    # nothing is mapped, so the bits of the tables are what is tested) and the
+    # address. The level of the linear map's fault is the mapping's, so it is a range.
+    for spec in \
+        "kill_write_kernel_text 0x24 0x000004f 0xffffff8040200000" \
+        "kill_read_kernel_data 0x24 0x000000f 0xffffff8040200000" \
+        "kill_read_linear 0x24 0x000000[c-f] 0xffff000040000000" \
+        "kill_jump_kernel 0x20 0x000000f 0xffffff8040200000" \
+        "kill_null_read 0x24 0x000000[4-7] 0x0" \
+        "kill_below_stack 0x24 0x000000[4-7] 0x7fffff7ff8" \
+        "kill_write_own_text 0x24 0x000004f 0x200000" \
+        "kill_jump_stack 0x20 0x000000f 0x7fffffffb0" \
+        "kill_privileged 0x00 0x0000000 -" \
+        "kill_wfi 0x01 0x1e00000 -" \
+        "kill_fp 0x07 0x1e00000 -" \
+        "kill_bad_pc 0x22 0x0000000 0x200022" \
+        "kill_brk 0x3c 0x0000000 -" \
+        "kill_svc_immediate 0x15 0x0000100 -" \
+        "kill_daif 0x18 0x00793e4 -" \
+        "kill_counter 0x18 0x034f801 -" \
+        "kill_ctr 0x18 0x032c001 -" \
+        "kill_cache_maintenance 0x18 0x012dc1c -" \
+        "kill_dcc 0x18 0x020c009 -" \
+        "kill_dzva 0x18 0x012dc08 -" \
+        "kill_pmu 0x18 0x030e41b -"; do
+        read -r name class iss fault <<< "$spec"
+        kill="$(grep -E "^process [0-9]+ \"$name\" killed: " <<< "$lines" || true)"
+        [[ "$(wc -l <<< "$kill")" -eq 1 && -n "$kill" ]] || fail "'$name' was not killed exactly once"
+        # It got as far as its act: the line it prints just before is right above the report.
+        [[ "$(grep -B1 -F "$kill" <<< "$lines" | head -n 1)" =~ ^$name\[[0-9]+\]:\ about\ to\  ]] \
+            || fail "'$name' was killed before it printed that it was about to act"
+        [[ "$kill" == *"(class $class, "* ]] || fail "'$name' was killed for another reason: $kill"
+        [[ "$kill" =~ \(class\ $class,\ iss\ $iss, ]] || fail "'$name' was killed with another syndrome than $iss: $kill"
+        if [[ "$fault" != "-" ]]; then
+            [[ "$kill" == *"fault address $fault,"* ]] || fail "'$name' faulted at another address than $fault: $kill"
+        fi
+    done
+    [[ "$(grep -cE '^process [0-9]+ "kill_[a-z_]*" killed: ' <<< "$lines")" -eq 21 ]] || fail "not exactly 21 programs were killed"
+    qemu_is_running || fail "QEMU exited after the user programs"
+    ! grep -qF "$PANIC_MARKER" "$serial_log" || fail "the kernel panicked after the user programs"
+}
+
 # check_boot NAME QEMU_IMAGE_ARGS...
 check_boot() {
     set_gic_version "$@"
@@ -643,6 +749,7 @@ check_boot() {
     check_heap
     if [[ "$*" == *secure=on* ]]; then check_interrupts monitor "$@"; else check_interrupts "" "$@"; fi
     check_threads
+    check_user_space
 
     stop_qemu
     echo "PASS ($boot_name): kernel booted and stayed up"
@@ -989,6 +1096,7 @@ check_uefi_boot() {
     check_heap
     check_interrupts "" "${@:6}"
     check_threads
+    check_user_space
 
     BOOT_TIMEOUT_SECONDS=10
     stop_qemu
@@ -1648,7 +1756,7 @@ disk_image="$config_image"
 check_uefi_boot uefi-with-config 256 1 normal ""
 expect_once '\WSOS.CFG: 1 entries' "the configuration file"
 expect_plain_once "3  Chain probe" "the entry of the file in the menu"
-check_panic unhandled-class "$class_elf" "SVC (AArch64)"
+check_panic unhandled-class "$class_elf" "unhandled synchronous exception: SVC (AArch64)"
 check_panic unhandled-vector "$vector_elf" "synchronous, current EL with SP_EL0"
 check_panic compiler-trap "$trap_elf" "BRK (AArch64) (class 0x3c, iss 0x0000001"
 # The interrupt controller and the timer are refused by name where the kernel

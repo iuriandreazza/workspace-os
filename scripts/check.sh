@@ -18,6 +18,8 @@ require_tool python3 "Install Python 3 (standard library only; the licence check
 
 echo "==> format"
 cargo fmt --all --check
+# The user programs (ADR 0039) are a workspace of their own, built by the kernel's build script.
+cargo fmt --manifest-path user/Cargo.toml --check
 
 echo "==> licences"
 # Third-party licences against ADR 0005 and ADR 0017; its decision logic has unit tests.

@@ -68,6 +68,17 @@ pub const fn thread_stack(index: usize) -> core::ops::Range<u64> {
     slot + THREAD_STACK_SIZE..slot + THREAD_SLOT_SIZE
 }
 
+/// The lowest address a program may use. The first 64 KiB never map, so a null
+/// or a small pointer faults (ADR 0039).
+pub const USER_BASE: u64 = 0x1_0000;
+/// One past the highest address a program may use: 512 GiB.
+pub const USER_END: u64 = 1 << 39;
+/// A program's stack is this many pages ending at `USER_END`; the page below
+/// it is never mapped.
+pub const USER_STACK_PAGES: u64 = 8;
+/// The mapped part of a program's stack: its top is the initial `SP_EL0`.
+pub const USER_STACK: core::ops::Range<u64> = USER_END - USER_STACK_PAGES * PAGE_SIZE..USER_END;
+
 /// The frames mapping `pages` consecutive pages inside the heap window takes:
 /// the pages themselves, one level 3 table per 512 of them, and up to three more
 /// tables where the range starts and ends (the window is one level 1 entry, so at
@@ -116,8 +127,11 @@ pub const VALID: u64 = 1;
 pub const TABLE_OR_PAGE: u64 = 2;
 const ATTRIBUTE_INDEX_SHIFT: u32 = 2;
 const ATTRIBUTE_INDEX_MASK: u64 = 7 << ATTRIBUTE_INDEX_SHIFT;
-/// AP[1]: accessible from EL0. The kernel has no user space yet.
+/// AP[1]: accessible from EL0. Only the leaves of a process's own tables have it.
 const USER_ACCESSIBLE: u64 = 1 << 6;
+/// `nG`: not global. A user page is, so a later change to ASIDs is local.
+const NOT_GLOBAL: u64 = 1 << 11;
+const USER_PAGE: u64 = USER_ACCESSIBLE | NOT_GLOBAL;
 /// AP[2]: read only.
 pub const READ_ONLY: u64 = 1 << 7;
 pub const INNER_SHAREABLE: u64 = 3 << 8;
@@ -156,6 +170,12 @@ pub enum Permissions {
     ReadWrite,
     /// Device registers: read and write, never executed, no caching.
     Device,
+    /// A program's code: read and execute at EL0, never at EL1 (ADR 0039).
+    UserText,
+    /// A program's constants: read only at EL0, never executed.
+    UserReadOnly,
+    /// A program's data, `.bss` and stack: read and write at EL0, never executed.
+    UserReadWrite,
 }
 
 /// The indexes into `MAIR_EL1` of the two memory types the kernel uses.
@@ -198,10 +218,31 @@ fn leaf(types: &MemoryTypes, output: u64, permissions: Permissions, level: u8) -
     } else {
         VALID
     };
-    let (access, privileged_execute_never) = match permissions {
-        Permissions::Text => (READ_ONLY, 0),
-        Permissions::ReadOnly => (READ_ONLY, PRIVILEGED_EXECUTE_NEVER),
-        Permissions::ReadWrite | Permissions::Device => (0, PRIVILEGED_EXECUTE_NEVER),
+    // Access, the two execute-never bits and the bits only user pages have.
+    let (access, privileged_execute_never, unprivileged_execute_never, user) = match permissions {
+        Permissions::Text => (READ_ONLY, 0, UNPRIVILEGED_EXECUTE_NEVER, 0),
+        Permissions::ReadOnly => (
+            READ_ONLY,
+            PRIVILEGED_EXECUTE_NEVER,
+            UNPRIVILEGED_EXECUTE_NEVER,
+            0,
+        ),
+        Permissions::ReadWrite | Permissions::Device => {
+            (0, PRIVILEGED_EXECUTE_NEVER, UNPRIVILEGED_EXECUTE_NEVER, 0)
+        }
+        Permissions::UserText => (READ_ONLY, PRIVILEGED_EXECUTE_NEVER, 0, USER_PAGE),
+        Permissions::UserReadOnly => (
+            READ_ONLY,
+            PRIVILEGED_EXECUTE_NEVER,
+            UNPRIVILEGED_EXECUTE_NEVER,
+            USER_PAGE,
+        ),
+        Permissions::UserReadWrite => (
+            0,
+            PRIVILEGED_EXECUTE_NEVER,
+            UNPRIVILEGED_EXECUTE_NEVER,
+            USER_PAGE,
+        ),
     };
     let mask = match level {
         1 => BLOCK_1G_MASK,
@@ -214,7 +255,8 @@ fn leaf(types: &MemoryTypes, output: u64, permissions: Permissions, level: u8) -
         | access
         | ACCESS_FLAG
         | privileged_execute_never
-        | UNPRIVILEGED_EXECUTE_NEVER
+        | unprivileged_execute_never
+        | user
 }
 
 fn table_descriptor(address: u64) -> u64 {
@@ -241,6 +283,16 @@ pub const TCR_UPPER_HALF_MASK: u64 = 0xffff_0000;
 /// Both halves, the value the direct path writes (plus `IPS`).
 pub const TCR_BOTH_HALVES: u64 = TCR_LOWER_HALF | TCR_UPPER_HALF;
 
+/// The lower half as the processes use it (ADR 0039): 48 bits (`T0SZ = 16`), a
+/// level 0 root like the upper half's, 4 KiB granule, write-back write-allocate,
+/// inner shareable, walks enabled.
+pub const TCR_USER_HALF: u64 = 16 | (1 << 8) | (1 << 10) | (3 << 12);
+/// Every bit of `TCR_EL1` that describes the lower half and that the kernel sets
+/// for the processes: the `TTBR0_EL1` fields, `AS` (16-bit ASIDs), `TBI0` (tagged
+/// addresses) and `E0PD0` (EL0 access to the lower half), all of which
+/// firmware may have left set.
+pub const TCR_USER_HALF_MASK: u64 = TCR_LOWER_HALF_MASK | (1 << 36) | (1 << 37) | (1 << 55);
+
 /// `SCTLR_EL1.WXN`: memory that is writable is never executable, whatever its
 /// descriptor says.
 pub const SCTLR_WXN: u64 = 1 << 19;
@@ -261,6 +313,8 @@ pub enum MapError {
     BeyondLinearMap,
     /// A device range of no length.
     Empty,
+    /// A user page outside `USER_BASE..USER_END`, or with a kernel's permissions.
+    NotUserPage,
     /// The device window has no room for the range.
     WindowFull,
 }
@@ -274,6 +328,7 @@ impl core::fmt::Display for MapError {
             Self::Overlap => "range overlaps memory that is already mapped",
             Self::BeyondLinearMap => "memory lies beyond the 128 TiB the linear map reaches",
             Self::Empty => "a device range with no length",
+            Self::NotUserPage => "not a page a program may have",
             Self::WindowFull => "the device window is full",
         })
     }
@@ -367,6 +422,28 @@ impl<'a, M: TableMemory> Mapper<'a, M> {
         }
         *slot = wanted;
         Ok(())
+    }
+
+    /// Maps one page of a program: `virtual_address` must lie inside
+    /// `USER_BASE..USER_END` and `permissions` must be one of the `User` kinds.
+    /// Always a 4 KiB page, so every frame of a process can be freed on its own.
+    pub fn map_user_page(
+        &mut self,
+        virtual_address: u64,
+        physical: u64,
+        permissions: Permissions,
+    ) -> Result<(), MapError> {
+        if !matches!(
+            permissions,
+            Permissions::UserText | Permissions::UserReadOnly | Permissions::UserReadWrite
+        ) || !(USER_BASE..USER_END).contains(&virtual_address)
+        {
+            return Err(MapError::NotUserPage);
+        }
+        if !(virtual_address | physical).is_multiple_of(PAGE_SIZE) {
+            return Err(MapError::Unaligned);
+        }
+        self.set_leaf(virtual_address, physical, permissions, 3)
     }
 
     /// Maps `length` bytes at `virtual_address` to `physical`, with 1 GiB
@@ -490,6 +567,16 @@ impl Leaf {
     /// The kind of memory the bits describe, or `None` for a leaf that is
     /// writable and executable, which no kind is.
     pub fn permissions(&self, types: MemoryTypes) -> Option<Permissions> {
+        if self.user_accessible {
+            // A page for EL0 is never executable at EL1 and never both
+            // writable and executable.
+            return match (self.writable, self.user_executable, self.executable) {
+                (_, _, true) | (true, true, _) => None,
+                (false, true, false) => Some(Permissions::UserText),
+                (false, false, false) => Some(Permissions::UserReadOnly),
+                (true, false, false) => Some(Permissions::UserReadWrite),
+            };
+        }
         match (self.writable, self.executable) {
             (true, true) => None,
             (false, true) => Some(Permissions::Text),
@@ -531,6 +618,160 @@ pub fn translate<M: TableRead>(memory: &M, root: u64, virtual_address: u64) -> O
         }
     }
     None
+}
+
+/// Why a program's buffer cannot be used by a system call (ADR 0039).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserAccessError {
+    /// Part of it lies outside `USER_BASE..USER_END`, or wraps.
+    OutsideUserRange,
+    /// A page of it is not mapped.
+    NotMapped,
+    /// A page of it is not for EL0, or is read only and the call writes.
+    NotAllowed,
+}
+
+/// Checks that `length` bytes at `address` lie inside the user range and that
+/// every page of them is mapped in the process's tables, for EL0, and writable
+/// when `write` says the kernel will write; then calls `copy` with the physical
+/// address and length of each piece, page by page. Nothing is called if any
+/// page fails, so a call never does half of its work. The kernel reaches the
+/// pieces through its linear map and never dereferences `address` itself.
+pub fn for_each_user_chunk<M: TableRead>(
+    memory: &M,
+    root: u64,
+    address: u64,
+    length: u64,
+    write: bool,
+    mut copy: impl FnMut(u64, usize),
+) -> Result<(), UserAccessError> {
+    if length == 0 {
+        return Ok(());
+    }
+    let end = address
+        .checked_add(length)
+        .ok_or(UserAccessError::OutsideUserRange)?;
+    if address < USER_BASE || end > USER_END {
+        return Err(UserAccessError::OutsideUserRange);
+    }
+    let pieces = |mut act: Option<&mut dyn FnMut(u64, usize)>| {
+        let mut at = address;
+        while at < end {
+            let leaf = translate(memory, root, at).ok_or(UserAccessError::NotMapped)?;
+            if !leaf.user_accessible || (write && !leaf.writable) {
+                return Err(UserAccessError::NotAllowed);
+            }
+            let piece = (end - at).min(PAGE_SIZE - at % PAGE_SIZE);
+            if let Some(act) = act.as_mut() {
+                act(leaf.output, piece as usize);
+            }
+            at += piece;
+        }
+        Ok(())
+    };
+    pieces(None)?;
+    pieces(Some(&mut copy))
+}
+
+/// Hands every frame of a process to `release`: its pages first, then its
+/// tables, the root last. The process owns all of them (nothing is shared
+/// between processes), and no walk is left to need them: the caller has
+/// switched `TTBR0_EL1` away. Blocks are never part of a user root and are
+/// skipped. Returns how many frames were released.
+pub fn release_user_tree<M: TableRead>(
+    memory: &M,
+    root: u64,
+    mut release: impl FnMut(u64),
+) -> usize {
+    fn walk<M: TableRead>(
+        memory: &M,
+        table: u64,
+        level: u8,
+        release: &mut impl FnMut(u64),
+    ) -> usize {
+        let mut released = 0;
+        for &descriptor in &memory.table(table).0 {
+            match (descriptor & 3, level) {
+                (3, 0..=2) => {
+                    released += walk(memory, descriptor & ADDRESS_MASK, level + 1, release)
+                }
+                (3, 3) => {
+                    release(descriptor & ADDRESS_MASK);
+                    released += 1;
+                }
+                _ => {}
+            }
+        }
+        release(table);
+        released + 1
+    }
+    walk(memory, root, 0, &mut release)
+}
+
+/// What a walk over a process's tables found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UserAudit {
+    /// Bytes mapped, by kind.
+    pub text: u64,
+    pub read_only: u64,
+    pub read_write: u64,
+    /// The first virtual address of a leaf that breaks a rule of ADR 0039: outside
+    /// the user range, not for EL0, executable at EL1, writable and executable,
+    /// not 4 KiB, or not `nG`.
+    pub wrong: Option<u64>,
+}
+
+/// Audits a process's root against ADR 0039. A kernel pointer, a block or a
+/// writable and executable page in it is `wrong`.
+pub fn audit_user<M: TableRead>(memory: &M, root: u64, types: MemoryTypes) -> UserAudit {
+    fn walk<M: TableRead>(
+        memory: &M,
+        table: u64,
+        level: u8,
+        base: u64,
+        types: MemoryTypes,
+        audit: &mut UserAudit,
+    ) {
+        for (index, &descriptor) in memory.table(table).0.iter().enumerate() {
+            let at = base + index as u64 * span(level);
+            match (descriptor & 3, level) {
+                (0, _) => {}
+                (3, 0..=2) => walk(
+                    memory,
+                    descriptor & ADDRESS_MASK,
+                    level + 1,
+                    at,
+                    types,
+                    audit,
+                ),
+                (3, 3) => {
+                    let found = Leaf::decode(descriptor, 3);
+                    let kind = found.permissions(types);
+                    let normal = found.attribute_index == types.normal_index;
+                    if !(USER_BASE..USER_END).contains(&at)
+                        || !normal
+                        || descriptor & NOT_GLOBAL == 0
+                    {
+                        audit.wrong.get_or_insert(at);
+                    }
+                    match kind {
+                        Some(Permissions::UserText) => audit.text += PAGE_SIZE,
+                        Some(Permissions::UserReadOnly) => audit.read_only += PAGE_SIZE,
+                        Some(Permissions::UserReadWrite) => audit.read_write += PAGE_SIZE,
+                        _ => {
+                            audit.wrong.get_or_insert(at);
+                        }
+                    }
+                }
+                _ => {
+                    audit.wrong.get_or_insert(at);
+                }
+            }
+        }
+    }
+    let mut audit = UserAudit::default();
+    walk(memory, root, 0, 0, types, &mut audit);
+    audit
 }
 
 /// The physical addresses of the descriptors a walk to `virtual_address` reads,
@@ -657,9 +898,11 @@ impl Walk<'_> {
             None => {
                 self.audit.writable_executable.get_or_insert(at);
             }
-            Some(Permissions::Text) => self.audit.text += size,
-            Some(Permissions::ReadOnly) => self.audit.read_only += size,
-            Some(Permissions::ReadWrite) => self.audit.read_write += size,
+            Some(Permissions::Text | Permissions::UserText) => self.audit.text += size,
+            Some(Permissions::ReadOnly | Permissions::UserReadOnly) => self.audit.read_only += size,
+            Some(Permissions::ReadWrite | Permissions::UserReadWrite) => {
+                self.audit.read_write += size
+            }
             Some(Permissions::Device) => self.audit.device += size,
         }
         if found.user_accessible || found.user_executable {

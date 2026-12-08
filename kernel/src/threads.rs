@@ -12,13 +12,13 @@
 mod selftest;
 
 use alloc::boxed::Box;
-use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use kernelvm::{PAGE_SIZE, THREAD_STACK_SIZE, thread_stack};
 use sched::{Core, MAX_THREADS, Policy, Switch, ThreadId, ThreadIndex};
 
-use crate::arch::{self, IrqGuard, SVC_EXIT, SVC_YIELD, TrapFrame, mmu};
+use crate::arch::{self, SVC_EXIT, SVC_YIELD, TrapFrame, mmu};
+use crate::exclusive::Exclusive;
 use crate::heap;
 
 pub use sched::{Counters, IDLE};
@@ -68,44 +68,15 @@ struct Scheduler {
     stack_pages: [u8; MAX_THREADS],
 }
 
-/// The scheduler's state, reached with IRQs masked.
-struct Exclusive {
-    busy: AtomicBool,
-    value: UnsafeCell<Scheduler>,
-}
-
-// SAFETY: access goes through `with`, which masks IRQs and refuses a second
-// entry. With one core that is exclusion; K11 replaces it with a lock and
-// per-core queues (ADR 0037).
-unsafe impl Sync for Exclusive {}
-
-impl Exclusive {
-    fn with<R>(&self, use_scheduler: impl FnOnce(&mut Scheduler) -> R) -> R {
-        let _irqs_masked = IrqGuard::new();
-        assert!(
-            !self.busy.load(Ordering::Relaxed),
-            "the scheduler was entered while it was in use"
-        );
-        self.busy.store(true, Ordering::Relaxed);
-        core::sync::atomic::compiler_fence(Ordering::SeqCst);
-        // SAFETY: IRQs are masked and `busy` was clear, so this is the only
-        // reference to the state until it is cleared below.
-        let result = use_scheduler(unsafe { &mut *self.value.get() });
-        core::sync::atomic::compiler_fence(Ordering::SeqCst);
-        self.busy.store(false, Ordering::Relaxed);
-        result
-    }
-}
-
-static SCHEDULER: Exclusive = Exclusive {
-    busy: AtomicBool::new(false),
-    value: UnsafeCell::new(Scheduler {
+static SCHEDULER: Exclusive<Scheduler> = Exclusive::new(
+    "the scheduler",
+    Scheduler {
         core: Core::new(),
         frames: [TrapFrame::ZERO; MAX_THREADS],
         policy: None,
         stack_pages: [0; MAX_THREADS],
-    }),
-};
+    },
+);
 
 /// The index of the running thread, for the panic report, which cannot take the
 /// scheduler.
@@ -219,6 +190,8 @@ fn apply(scheduler: &mut Scheduler, switch: Switch, frame: &mut TrapFrame) {
     }
     *frame = scheduler.frames[switch.to];
     CURRENT.store(switch.to, Ordering::Relaxed);
+    // The lower half goes with the thread (ADR 0039).
+    crate::process::activate(switch.from, switch.to);
 }
 
 /// The tick was taken and ended: counts it against the running thread's slice
@@ -235,30 +208,59 @@ pub fn on_tick(frame: &mut TrapFrame) {
     });
 }
 
+/// The running thread gives up the rest of its slice. Called with IRQs masked
+/// by the handler of an SVC from the kernel or from a program (ADR 0039).
+pub fn yield_from(frame: &mut TrapFrame) {
+    SCHEDULER.with(|scheduler| {
+        let Scheduler { core, policy, .. } = &mut *scheduler;
+        let policy = policy
+            .as_mut()
+            .expect("a thread yielded before the scheduler started");
+        if let Some(switch) = core.yield_now(policy.as_mut(), crate::interrupts::ticks()) {
+            apply(scheduler, switch, frame);
+        }
+    });
+}
+
+/// The running thread ends, whether it returned, exited or was killed: its entry
+/// is freed and `frame` becomes the next thread's. Called with IRQs masked.
+pub fn end_current(frame: &mut TrapFrame) {
+    SCHEDULER.with(|scheduler| {
+        let Scheduler { core, policy, .. } = &mut *scheduler;
+        let policy = policy
+            .as_mut()
+            .expect("a thread ended before the scheduler started");
+        let switch = core.exit(policy.as_mut(), crate::interrupts::ticks());
+        apply(scheduler, switch, frame);
+    });
+}
+
 /// The SVCs the threads use. True when `immediate` was one of them; anything
 /// else is not handled here.
 pub fn handle_svc(immediate: u64, frame: &mut TrapFrame) -> bool {
     match immediate {
-        SVC_YIELD => SCHEDULER.with(|scheduler| {
-            let Scheduler { core, policy, .. } = &mut *scheduler;
-            let policy = policy
-                .as_mut()
-                .expect("a thread yielded before the scheduler started");
-            if let Some(switch) = core.yield_now(policy.as_mut(), crate::interrupts::ticks()) {
-                apply(scheduler, switch, frame);
-            }
-        }),
-        SVC_EXIT => SCHEDULER.with(|scheduler| {
-            let Scheduler { core, policy, .. } = &mut *scheduler;
-            let policy = policy
-                .as_mut()
-                .expect("a thread ended before the scheduler started");
-            let switch = core.exit(policy.as_mut(), crate::interrupts::ticks());
-            apply(scheduler, switch, frame);
-        }),
+        SVC_YIELD => yield_from(frame),
+        SVC_EXIT => end_current(frame),
         _ => return false,
     }
     true
+}
+
+/// Takes an entry of the thread table for a program, which needs no stack of its
+/// own (ADR 0039): its state is its frame. It does not run until `start_user`.
+pub fn reserve_user() -> Result<ThreadId, SpawnError> {
+    SCHEDULER
+        .with(|scheduler| scheduler.core.reserve())
+        .ok_or(SpawnError::TableFull)
+}
+
+/// Makes a reserved program's thread ready, starting at `frame`.
+pub fn start_user(id: ThreadId, frame: TrapFrame) {
+    assert!(frame.is_user(), "a program must start at EL0");
+    SCHEDULER.with(|scheduler| {
+        scheduler.frames[id.index] = frame;
+        scheduler.core.start(id);
+    });
 }
 
 /// The end of the boot thread's work: it ends, and the idle thread keeps the

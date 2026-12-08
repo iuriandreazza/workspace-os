@@ -1177,3 +1177,114 @@ fn a_small_entry_across_512_gib_fits_the_pool_the_bound_gives() {
     let mut tables = pool(tables_needed(&entries));
     assert!(build_identity_map(&mut tables, &entries, attributes(48)).is_ok());
 }
+
+// ---- ELF for user space (ADR 0039) ----
+
+const USER_RANGE: elf::UserRange = elf::UserRange {
+    start: 0x1_0000,
+    end: 1 << 39,
+};
+const RX: u32 = 5;
+const RW: u32 = 6;
+const R: u32 = 4;
+
+/// (address, file size, memory size, flags) of each loadable segment.
+fn user_elf(segments: &[(u64, u64, u64, u32)], entry: u64) -> Vec<u8> {
+    let headers: Vec<_> = segments
+        .iter()
+        .map(|&(address, file_size, memory_size, _)| (1, 0x1000, address, file_size, memory_size))
+        .collect();
+    let mut file = elf_with(&headers, entry);
+    for (i, segment) in segments.iter().enumerate() {
+        let at = 64 + 56 * i + 4;
+        file[at..at + 4].copy_from_slice(&segment.3.to_le_bytes());
+    }
+    file
+}
+
+#[test]
+fn a_user_image_is_planned_with_the_flags_of_its_segments() {
+    let file = user_elf(
+        &[(0x1_0000, 0x100, 0x100, RX), (0x1_1000, 0x10, 0x2000, RW)],
+        0x1_0000,
+    );
+    let plan = elf::plan_user(&file, USER_RANGE).unwrap();
+    let [text, data] = plan.segments() else {
+        panic!("two segments")
+    };
+    assert!(text.is_executable() && !text.is_writable());
+    assert!(data.is_writable() && !data.is_executable());
+    assert_eq!(data.pages(), 0x1_1000..0x1_3000);
+}
+
+#[test]
+fn a_user_image_that_a_process_must_not_get_is_refused() {
+    use elf::ElfError::*;
+    let text = (0x1_0000, 0x100, 0x100, RX);
+    let refused = |segments: &[(u64, u64, u64, u32)], entry| {
+        elf::plan_user(&user_elf(segments, entry), USER_RANGE)
+    };
+    assert_eq!(refused(&[text], 0x1_0000).map(|_| ()), Ok(()));
+    // Below the first 64 KiB (the null guard), and at or above the end.
+    assert_eq!(refused(&[(0x0, 0x10, 0x10, RX)], 0x0), Err(OutsideRange));
+    assert_eq!(
+        refused(&[(0xf000, 0x10, 0x10, RX)], 0xf000),
+        Err(OutsideRange)
+    );
+    assert_eq!(
+        refused(&[(1 << 39, 0x10, 0x10, RX)], 1 << 39),
+        Err(OutsideRange)
+    );
+    assert_eq!(
+        refused(
+            &[((1 << 39) - 0x1000, 0x10, 0x2000, RX)],
+            (1 << 39) - 0x1000
+        ),
+        Err(OutsideRange)
+    );
+    assert_eq!(
+        refused(
+            &[(0xffff_ff80_0000_0000, 0x10, 0x10, RX)],
+            0xffff_ff80_0000_0000
+        ),
+        Err(OutsideRange)
+    );
+    // Writable and executable.
+    assert_eq!(
+        refused(&[(0x1_0000, 0x10, 0x10, 7)], 0x1_0000),
+        Err(WritableAndExecutable)
+    );
+    // Two segments in one page: they cannot have different permissions there.
+    assert_eq!(
+        refused(&[text, (0x1_0000, 0x10, 0x10, RW)], 0x1_0000),
+        Err(Overlap)
+    );
+    assert_eq!(
+        refused(&[text, (0x1_0800, 0x10, 0x10, RW)], 0x1_0000),
+        Err(Unaligned)
+    );
+    // A segment that does not start on a page.
+    assert_eq!(
+        refused(&[(0x1_0010, 0x10, 0x10, RX)], 0x1_0010),
+        Err(Unaligned)
+    );
+    // The entry is in data, or in read-only data.
+    assert_eq!(
+        refused(&[text, (0x1_1000, 0x10, 0x10, RW)], 0x1_1000),
+        Err(EntryNotExecutable)
+    );
+    assert_eq!(
+        refused(&[text, (0x1_1000, 0x10, 0x10, R)], 0x1_1000),
+        Err(EntryNotExecutable)
+    );
+    // The base checks of `plan` still apply.
+    assert_eq!(refused(&[text], 0x2_0000), Err(BadEntry));
+    assert_eq!(
+        elf::plan_user(&user_elf(&[text], 0x1_0000)[..10], USER_RANGE),
+        Err(TooSmall)
+    );
+    assert_eq!(
+        refused(&[(0x1_0000, 0x3000, 0x100, RX)], 0x1_0000),
+        Err(BadSegment)
+    );
+}

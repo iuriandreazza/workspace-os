@@ -35,7 +35,12 @@ The kernel has threads and a round-robin scheduler behind a narrow policy interf
 (ADR 0037, `sched/`): every boot of the gate runs threads that interleave output in an order
 the kernel fixes, switches by yield and by the tick, and keeps each stack behind a guard.
 
-Next milestone: userspace (K8). The full plan is in [docs/roadmap.md](docs/roadmap.md).
+Programs run at EL0, each in an address space of its own, and reach the kernel through
+`svc #0` (ADR 0039, `user/`): every boot of the gate runs a program that prints through a
+system call and kills, one by one, programs that make an illegal access, while the kernel
+and the next program go on.
+
+Next milestone: IPC and capabilities (K9). The full plan is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Requirements
 

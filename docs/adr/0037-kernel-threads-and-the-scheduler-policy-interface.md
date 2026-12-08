@@ -9,6 +9,8 @@ tags: [kernel, scheduler, threads, policy, interrupts, safety]
 
 # ADR 0037: Kernel threads, one saved-state format for every switch, and a narrow interface for the scheduling policy
 
+> **Amended by [ADR 0039](0039-userspace-processes-address-spaces-and-system-calls.md):** the heap's lock, `Locked`, is now `Exclusive` (`kernel/src/exclusive.rs`); a thread may be a process, and the switch also moves `TTBR0_EL1` and `TPIDR_EL0` (`process::activate`).
+
 ## Context
 
 K7 gives the kernel threads, a context switch and a round-robin scheduler. It

@@ -6,6 +6,8 @@ use crate::PAGE_SIZE;
 
 const EM_AARCH64: u16 = 183;
 const PT_LOAD: u32 = 1;
+const PF_EXECUTE: u32 = 1;
+const PF_WRITE: u32 = 2;
 const ELF_HEADER_SIZE: usize = 64;
 const PROGRAM_HEADER_SIZE: usize = 56;
 /// A kernel with more loadable segments than this is refused.
@@ -25,6 +27,12 @@ pub enum ElfError {
     Unaligned,
     /// The entry point is not inside a loaded segment.
     BadEntry,
+    /// A user image has a segment outside the range a program may use.
+    OutsideRange,
+    /// A user image has a segment that is writable and executable (ADR 0039).
+    WritableAndExecutable,
+    /// The entry point of a user image is not in an executable segment.
+    EntryNotExecutable,
 }
 
 impl core::fmt::Display for ElfError {
@@ -40,6 +48,9 @@ impl core::fmt::Display for ElfError {
             Self::Overlap => "segments overlap in memory",
             Self::Unaligned => "the image does not start on a page boundary",
             Self::BadEntry => "the entry point is outside the loaded segments",
+            Self::OutsideRange => "a segment lies outside the range a program may use",
+            Self::WritableAndExecutable => "a segment is both writable and executable",
+            Self::EntryNotExecutable => "the entry point is not in an executable segment",
         })
     }
 }
@@ -50,6 +61,24 @@ pub struct Segment {
     pub file_size: u64,
     pub address: u64,
     pub memory_size: u64,
+    /// `p_flags`: execute is bit 0, write bit 1, read bit 2.
+    pub flags: u32,
+}
+
+impl Segment {
+    pub fn is_executable(&self) -> bool {
+        self.flags & PF_EXECUTE != 0
+    }
+
+    pub fn is_writable(&self) -> bool {
+        self.flags & PF_WRITE != 0
+    }
+
+    /// The pages the segment occupies in memory, `.bss` included.
+    pub fn pages(&self) -> core::ops::Range<u64> {
+        let start = self.address / PAGE_SIZE * PAGE_SIZE;
+        start..(self.address + self.memory_size).div_ceil(PAGE_SIZE) * PAGE_SIZE
+    }
 }
 
 /// Where the image goes: the segments, and the page-aligned span they cover.
@@ -134,6 +163,7 @@ pub fn plan(file: &[u8]) -> Result<LoadPlan, ElfError> {
             address: u64_at(header, 24),
             file_size: u64_at(header, 32),
             memory_size: u64_at(header, 40),
+            flags: u32_at(header, 4),
         };
         // A segment with nothing in memory places nothing.
         if segment.memory_size == 0 {
@@ -189,4 +219,40 @@ pub fn plan(file: &[u8]) -> Result<LoadPlan, ElfError> {
         segments,
         count: loaded,
     })
+}
+
+/// What a program may use of the address space: where its segments may lie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// `plan` for an image that will run in user space (ADR 0039): every segment
+/// starts on a page and lies inside `range` (so, with `plan`'s overlap check, no
+/// two share a page: they carry different permissions), none is both writable and
+/// executable, and the entry point is in an executable segment.
+pub fn plan_user(file: &[u8], range: UserRange) -> Result<LoadPlan, ElfError> {
+    let plan = plan(file)?;
+    for segment in plan.segments() {
+        if !segment.address.is_multiple_of(PAGE_SIZE) {
+            return Err(ElfError::Unaligned);
+        }
+        let pages = segment.pages();
+        if pages.start < range.start || pages.end > range.end {
+            return Err(ElfError::OutsideRange);
+        }
+        if segment.is_writable() && segment.is_executable() {
+            return Err(ElfError::WritableAndExecutable);
+        }
+    }
+    let entry = plan.entry;
+    let executable = plan
+        .segments()
+        .iter()
+        .any(|s| s.is_executable() && s.address <= entry && entry < s.address + s.memory_size);
+    if !executable {
+        return Err(ElfError::EntryNotExecutable);
+    }
+    Ok(plan)
 }

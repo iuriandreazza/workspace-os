@@ -9,6 +9,8 @@ tags: [kernel, memory, heap, safety]
 
 # ADR 0029: Kernel heap
 
+> **Amended by [ADR 0039](0039-userspace-processes-address-spaces-and-system-calls.md):** the heap's lock, `Locked`, is now `Exclusive` (`kernel/src/exclusive.rs`), shared with the scheduler's state and the process table.
+
 > **Amended by [ADR 0033](0033-linear-map-and-virtual-pointers.md):** growth reaches table frames through the linear map; the allocator is reachable through `heap::with_frames`.
 
 ## Context
